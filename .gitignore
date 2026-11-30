@@ -22,3 +22,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Crawler data (PGlite database, test output)
+data
+test-output
