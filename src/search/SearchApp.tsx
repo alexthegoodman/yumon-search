@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { Fragment, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { PAGE_SIZE, chat, search, yumonInfo, type Hit, type SearchResult, type Turn, type YumonInfo } from './client.ts'
 
 interface ChatTurn {
@@ -113,7 +113,7 @@ export default function SearchApp() {
           </span>
           yumon<span className="ys-brand-dim">search</span>
         </a>
-        <form className="ys-form" role="search" onSubmit={onSubmit}>
+        <form className="ys-form ys-search" role="search" onSubmit={onSubmit}>
           <input
             ref={box}
             className="ys-input"
@@ -277,6 +277,8 @@ const COLUMNS: { key: SortKey | null; label: string; cls: string }[] = [
 function ResultsPane({ results, offset, onPage }: { results: Results; offset: number; onPage: (from: number) => void }) {
   const [sort, setSort] = useState<{ key: SortKey; desc: boolean }>({ key: 'score', desc: true })
   const [selected, setSelected] = useState<string | null>(null)
+  /** Domains whose stack is open. */
+  const [expanded, setExpanded] = useState<Set<string>>(() => new Set())
   const { data, loading, error } = results
 
   const rows = data ? sorted(data.rows, sort.key, sort.desc) : []
@@ -341,47 +343,110 @@ function ResultsPane({ results, offset, onPage }: { results: Results; offset: nu
               </tr>
             </thead>
             <tbody>
-              {rows.map((r) => (
-                <tr key={r.id} className={selected === r.id ? 'ys-sel' : ''} onClick={() => setSelected(r.id)}>
-                  <td className="c-n">{offset + data.rows.indexOf(r) + 1}</td>
-                  <td className="c-title">
-                    <div className="ys-titlecell">
-                      <Thumb hit={r} />
-                      <div className="ys-ellipsis">
-                        <a href={r.url} target="_blank" rel="noopener noreferrer" title={r.title ?? r.url}>
-                          {r.title || r.url}
-                        </a>
-                        <div className="ys-url ys-ellipsis" title={r.url}>
-                          {r.url.replace(/^https?:\/\//, '')}
-                        </div>
-                      </div>
-                    </div>
-                  </td>
-                  <td className="c-domain ys-ellipsis" title={r.domain}>
-                    {r.domain}
-                  </td>
-                  <td className="c-snip">
-                    <Snippet text={r.snippet || r.description || ''} />
-                  </td>
-                  <td className="c-tags ys-ellipsis" title={r.tags.join(', ')}>
-                    {r.tags.slice(0, 4).map((t) => (
-                      <span key={t} className="ys-tag">
-                        {t}
-                      </span>
-                    ))}
-                  </td>
-                  <td className="c-num">{r.word_count?.toLocaleString() ?? '-'}</td>
-                  <td className="c-date" title={new Date(r.fetched_at).toLocaleString()}>
-                    {new Date(r.fetched_at).toLocaleDateString([], { month: 'short', day: 'numeric' })}
-                  </td>
-                  <td className="c-num">{r.score.toFixed(3)}</td>
-                </tr>
-              ))}
+              {stacks(rows).map(([head, ...rest]) => {
+                const open = expanded.has(head.domain)
+                const toggle = rest.length ? () => setExpanded((e) => toggled(e, head.domain)) : undefined
+                return (
+                  <Fragment key={head.id}>
+                    <Row hit={head} n={offset + data.rows.indexOf(head) + 1} selected={selected === head.id} onSelect={setSelected} stack={toggle && { size: rest.length, open, toggle }} />
+                    {open && rest.map((r) => <Row key={r.id} hit={r} n={offset + data.rows.indexOf(r) + 1} selected={selected === r.id} onSelect={setSelected} child />)}
+                  </Fragment>
+                )
+              })}
             </tbody>
           </table>
         )}
       </div>
     </section>
+  )
+}
+
+/** Groups rows by domain in order of each domain's first row; the first row heads the stack. */
+function stacks(rows: Hit[]): Hit[][] {
+  const by = new Map<string, Hit[]>()
+  for (const r of rows) {
+    const stack = by.get(r.domain)
+    if (stack) stack.push(r)
+    else by.set(r.domain, [r])
+  }
+  return [...by.values()]
+}
+
+function toggled(set: Set<string>, key: string): Set<string> {
+  const next = new Set(set)
+  if (!next.delete(key)) next.add(key)
+  return next
+}
+
+interface StackToggle {
+  size: number
+  open: boolean
+  toggle: () => void
+}
+
+function Row({ hit: r, n, selected, onSelect, stack, child }: { hit: Hit; n: number; selected: boolean; onSelect: (id: string) => void; stack?: StackToggle; child?: boolean }) {
+  const cls = [selected && 'ys-sel', stack && 'ys-stack', stack?.open && 'ys-open', child && 'ys-child'].filter(Boolean).join(' ')
+  const onKey = (e: KeyboardEvent<HTMLButtonElement>) => {
+    if ((e.key === 'ArrowRight' && !stack!.open) || (e.key === 'ArrowLeft' && stack!.open)) {
+      e.preventDefault()
+      stack!.toggle()
+    }
+  }
+  return (
+    <tr className={cls} onClick={() => onSelect(r.id)}>
+      <td className="c-n">{n}</td>
+      <td className="c-title">
+        <div className="ys-titlecell">
+          <Thumb hit={r} />
+          <div className="ys-ellipsis">
+            <a href={r.url} target="_blank" rel="noopener noreferrer" title={r.title ?? r.url}>
+              {r.title || r.url}
+            </a>
+            <div className="ys-url ys-ellipsis" title={r.url}>
+              {r.url.replace(/^https?:\/\//, '')}
+            </div>
+          </div>
+        </div>
+      </td>
+      <td className="c-domain" title={r.domain}>
+        <div className="ys-domaincell">
+          <span className="ys-ellipsis">{child ? <span className="ys-dim">↳ {r.domain}</span> : r.domain}</span>
+          {stack && (
+            <button
+              type="button"
+              className="ys-stack-btn"
+              aria-expanded={stack.open}
+              aria-label={`${stack.open ? 'Close' : 'Open'} ${stack.size} more from ${r.domain}`}
+              onClick={(e) => {
+                e.stopPropagation()
+                stack.toggle()
+              }}
+              onKeyDown={onKey}
+            >
+              <span className="ys-chev" aria-hidden>
+                ▸
+              </span>
+              +{stack.size}
+            </button>
+          )}
+        </div>
+      </td>
+      <td className="c-snip">
+        <Snippet text={r.snippet || r.description || ''} />
+      </td>
+      <td className="c-tags ys-ellipsis" title={r.tags.join(', ')}>
+        {r.tags.slice(0, 4).map((t) => (
+          <span key={t} className="ys-tag">
+            {t}
+          </span>
+        ))}
+      </td>
+      <td className="c-num">{r.word_count?.toLocaleString() ?? '-'}</td>
+      <td className="c-date" title={new Date(r.fetched_at).toLocaleString()}>
+        {new Date(r.fetched_at).toLocaleDateString([], { month: 'short', day: 'numeric' })}
+      </td>
+      <td className="c-num">{r.score.toFixed(3)}</td>
+    </tr>
   )
 }
 

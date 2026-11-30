@@ -9,7 +9,7 @@
   --ink: #161616;
   --ink-2: #555553;
   --ink-3: #8c8c88;
-  --accent: #e0531f;
+  --accent: #e02c1f;
   --accent-ink: #ffffff;
   --accent-text: #c2410c;
   --accent-wash: rgba(224, 83, 31, 0.09);
@@ -140,6 +140,19 @@ textarea {
   display: flex;
   max-width: 720px;
 }
+.ys-search {
+  font-size: 22px;
+  padding: 0;
+
+  input {
+    height: 50px;
+    padding: 0 15px;
+  }
+  button {
+    height: 50px;
+    min-width: 150px;
+  }
+}
 .ys-input {
   flex: 1;
   min-width: 0;
@@ -218,6 +231,7 @@ textarea::placeholder {
 }
 .ys-chat {
   border-right: 1px solid var(--line);
+  font-size: 16px;
 }
 .ys-pane-head {
   display: flex;
@@ -578,5 +592,61 @@ td.c-domain {
   .ys-chat {
     border-right: 0;
     border-bottom: 1px solid var(--line);
+  }
+}
+
+/* ---- domain stacks: the best hit per domain heads a stack, the rest open beneath it ---- */
+.ys-domaincell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.ys-stack-btn {
+  flex: none;
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 18px;
+  padding: 0 5px;
+  background: var(--panel);
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  font: 10px var(--mono);
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.ys-stack-btn:hover,
+.ys-open .ys-stack-btn {
+  border-color: var(--accent);
+  color: var(--accent-text);
+}
+.ys-chev {
+  display: inline-block;
+  transition: transform 0.12s;
+}
+.ys-open .ys-chev {
+  transform: rotate(90deg);
+}
+/* Collapsed stacks show a second card edge under the thumbnail. */
+.ys-stack:not(.ys-open) .ys-thumb {
+  box-shadow: 2px 2px 0 -1px var(--panel), 2px 2px 0 0 var(--line-strong);
+}
+.ys-sheet tbody tr.ys-child td {
+  background: var(--sunk);
+}
+.ys-sheet tbody tr.ys-child td.c-title {
+  box-shadow: inset 2px 0 var(--accent-wash);
+}
+.ys-child .ys-titlecell {
+  padding-left: 14px;
+}
+.ys-sheet tbody tr.ys-child:hover td {
+  background: var(--accent-wash);
+}
+@media (prefers-reduced-motion: reduce) {
+  .ys-chev {
+    transition: none;
   }
 }
