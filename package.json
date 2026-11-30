@@ -12,16 +12,20 @@
     "preview": "vite preview",
     "typecheck": "tsc -b",
     "test": "node tests/crawler.test.mjs",
-    "test:ui": "node tests/monitor.test.mjs"
+    "test:ui": "node tests/monitor.test.mjs",
+    "test:yumon": "node tests/yumon.test.mjs",
+    "link:yumon": "node scripts/link-yumon.mjs"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.1",
+    "hyperfield": "^0.2.0",
     "node-html-parser": "^9.0.7",
     "pg": "^8.23.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "robots-parser": "^3.1.2",
-    "tldts": "^7.6.3"
+    "tldts": "^7.6.3",
+    "webgpu": "^0.6.2"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

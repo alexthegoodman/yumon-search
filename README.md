@@ -14,6 +14,26 @@ npm run dev       # monitor on http://localhost:5173, proxies /api to the crawle
 Or `npm run build && npm start` to serve the built monitor from the crawler on :8787.
 Click **Start crawl** in the monitor. Seeds are each entry's `url` and `repo`.
 
+## Yumon chat
+
+The server also hosts Yumon (`yumon-shinebird-maxfly`, 10.4M params) quantized to int8 by
+Hyperfield, on its WebGPU backend through Dawn (npm `webgpu`), so chat needs nothing on the client.
+
+```sh
+npm run link:yumon   # copies config/tokenizer/model-int8.safetensors (12.1 MB) into models/ (gitignored)
+```
+
+Making the weights: yumon-pet `cargo run --release --bin export_dec_safetensors -- <run dir>
+../hyperfield/public/models/yumon-shinebird-maxfly`, then hyperfield `npm run quantize:yumon --
+public/models/yumon-shinebird-maxfly`.
+
+Loads in the background at server start (~0.9 s). `YUMON=off` skips it, `YUMON_BACKEND=cpu` uses
+the CPU backend, `YUMON_MODEL_DIR` points elsewhere. No fallback: if Dawn finds no adapter the
+status is `error` and chat returns 503. Turns run one at a time, in arrival order.
+
+Measured on Intel UHD 770 (Dawn D3D12): 31-36 ms/token, int8 greedy replies identical to the Burn
+f32 export on its 4 reference prompts, max logit error 0.21 vs f32.
+
 ## Database
 
 Postgres SQL either way (`server/schema.sql`, applied on every start):
@@ -71,12 +91,16 @@ endpoints are pre-loaded into an empty blacklist.
 | `GET /api/pages?q=&domain=` · `GET /api/pages/:id` | detail includes links out and in |
 | `GET/POST /api/blacklist` · `DELETE /api/blacklist/:id` | |
 | `POST /api/seeds {url}` · `POST /api/seeds/reload` | |
+| `GET /api/yumon` | status (`off`/`loading`/`ready`/`error`), backend, adapter, sizes, queue |
+| `POST /api/yumon/chat {message, memories?, temperature?, topK?, maxTokens?, seed?}` | one reply as JSON; `memories` = earlier `{human, yumon}` turns, packed newest-first into the 512-token context |
+| `POST /api/yumon/chat/stream` | same body, SSE: `text` {text} as it grows, then `done` (the reply) or `error` |
 
 ## Tests
 
 ```sh
 npm test                           # tests/crawler.feature: politeness, extraction, robots, blacklist
 npm run build && npm run test:ui   # tests/monitor.feature: the monitor in Chrome, screenshots in test-output/
+npm run test:yumon                 # tests/yumon.feature: int8 vs f32 logits on Dawn, chat API (needs link:yumon + a GPU)
 ```
 
 Both run against mock sites on 127.0.0.2-4; no real site is contacted.

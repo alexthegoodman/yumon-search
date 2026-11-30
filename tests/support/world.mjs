@@ -94,7 +94,7 @@ export async function startWorld() {
   const serverLog = [];
   const proc = spawn(process.execPath, ["server/main.ts"], {
     cwd: ROOT,
-    env: { ...process.env, PORT: String(API_PORT), PGLITE_DIR: path.join(TMP, "db"), SEED_FILE: seedFile, DATABASE_URL: "" },
+    env: { ...process.env, PORT: String(API_PORT), PGLITE_DIR: path.join(TMP, "db"), SEED_FILE: seedFile, DATABASE_URL: "", YUMON: "off" },
     stdio: ["ignore", "pipe", "pipe"],
   });
   proc.stdout.on("data", (d) => serverLog.push(String(d)));

@@ -26,3 +26,6 @@ dist-ssr
 # Crawler data (PGlite database, test output)
 data
 test-output
+
+# Yumon weights (npm run link:yumon)
+models

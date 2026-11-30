@@ -9,6 +9,7 @@ import { openDb } from "./db.ts";
 import { Bus } from "./events.ts";
 import { Crawler } from "./crawler.ts";
 import * as Q from "./queries.ts";
+import { YumonService, parseChat } from "./yumon/service.ts";
 
 const PORT = Number(process.env.PORT ?? 8787);
 const HOST = process.env.HOST ?? "127.0.0.1";
@@ -19,6 +20,8 @@ const bus = new Bus();
 const crawler = new Crawler(db, bus);
 await crawler.init();
 bus.log("info", `database: ${db.driver}`);
+const yumon = new YumonService((level, msg) => bus.log(level, msg));
+if (process.env.YUMON !== "off") void yumon.load();
 
 type Handler = (req: http.IncomingMessage, url: URL, body: any) => Promise<unknown>;
 const routes: [string, RegExp, Handler][] = [];
@@ -74,6 +77,35 @@ route("POST", "/api/seeds/reload", async () => {
   return { added };
 });
 
+route("GET", "/api/yumon", async () => yumon.info());
+route("POST", "/api/yumon/chat", async (_r, _u, body) => yumon.chat(parseChat(body)));
+
+/** POST /api/yumon/chat/stream: SSE `text` {text} as the reply grows, then `done` (the reply) or `error`. */
+async function chatStream(req: http.IncomingMessage, res: http.ServerResponse) {
+  let raw = "";
+  for await (const chunk of req) raw += chunk;
+  let chat;
+  try {
+    chat = parseChat(raw ? JSON.parse(raw) : undefined);
+  } catch (err: any) {
+    res.writeHead(400, { "content-type": "application/json" });
+    return res.end(JSON.stringify({ error: err?.message ?? String(err) }));
+  }
+  const closed = new AbortController();
+  res.on("close", () => closed.abort());
+  res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
+  const send = (event: string, data: unknown) => res.write(`event: ${event}
+data: ${JSON.stringify(data)}
+
+`);
+  try {
+    send("done", await yumon.chat(chat, (text) => send("text", { text }), closed.signal));
+  } catch (err: any) {
+    send("error", { error: err?.message ?? String(err), status: err?.status ?? 500 });
+  }
+  res.end();
+}
+
 // ---- SSE ------------------------------------------------------------------------------------
 
 const clients = new Set<http.ServerResponse>();
@@ -121,6 +153,7 @@ async function serveStatic(pathname: string, res: http.ServerResponse) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
   if (url.pathname === "/api/events") return sse(req, res);
+  if (url.pathname === "/api/yumon/chat/stream" && req.method === "POST") return chatStream(req, res);
   for (const [method, re, h] of routes) {
     const m = re.exec(url.pathname);
     if (!m || method !== req.method) continue;
