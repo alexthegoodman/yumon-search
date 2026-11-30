@@ -69,6 +69,14 @@ create table if not exists pages (
 );
 create index if not exists pages_domain on pages (domain);
 create index if not exists pages_fetched on pages (fetched_at desc);
+-- Full-text search for /api/search: title A, url/description/tags/OG B, headings C, body D.
+alter table pages add column if not exists search tsvector generated always as (
+  setweight(to_tsvector('english', coalesce(title, '')), 'A') ||
+  setweight(to_tsvector('english', url || ' ' || coalesce(description, '') || ' ' || coalesce(og_title, '') || ' ' || coalesce(site_name, '') || ' ' || tags::text), 'B') ||
+  setweight(to_tsvector('english', headings::text), 'C') ||
+  setweight(to_tsvector('english', coalesce(body, '')), 'D')
+) stored;
+create index if not exists pages_search on pages using gin (search);
 
 create table if not exists links (
   from_id bigint not null references urls (id) on delete cascade,

@@ -5,12 +5,44 @@ import fs from "node:fs/promises";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export async function startWorld() {
+/** A real 120x63 PNG (OG aspect) for Site A's og:image: a grey field with an orange band. */
+const OG_PNG = (() => {
+  const [w, h] = [120, 63];
+  const raw = Buffer.alloc((w * 3 + 1) * h);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) raw.set(y > 22 && y < 40 ? [224, 83, 31] : [200, 200, 196], y * (w * 3 + 1) + 1 + x * 3);
+  const crcTable = Array.from({ length: 256 }, (_, n) => {
+    for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;
+    return n >>> 0;
+  });
+  const crc = (b) => {
+    let c = 0xffffffff;
+    for (const x of b) c = crcTable[(c ^ x) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const chunk = (type, data) => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type), data]);
+    const c = Buffer.alloc(4);
+    c.writeUInt32BE(crc(td));
+    return Buffer.concat([len, td, c]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(w, 0);
+  ihdr.writeUInt32BE(h, 4);
+  ihdr.set([8, 2, 0, 0, 0], 8);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", ihdr), chunk("IDAT", zlib.deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+})();
+
+/** `yumon: true` loads the model in the server (needs models/, npm run link:yumon); off by default. */
+export async function startWorld({ yumon = false } = {}) {
   const SITE_PORT = 18080 + Math.floor(Math.random() * 500);
   const API_PORT = SITE_PORT + 1000;
   const API = `http://127.0.0.1:${API_PORT}`;
@@ -44,6 +76,7 @@ export async function startWorld() {
            <link rel="icon" sizes="16x16" href="/f16.png"><link rel="icon" sizes="64x64" href="/f64.png">`,
         ),
       ],
+      "/img/og.png": () => [200, "image/png", OG_PNG],
       "/long": () => [200, "text/html", page("Long", `<nav>NAVTEXT</nav><article><p>${words(1500)}</p></article><footer>FOOTTEXT</footer>`)],
       "/old": () => [301, "text/html", "", { location: "/moved-here" }],
       "/nf": () => [200, "text/html", page("NF", `<a href="/hidden">hidden</a>`, `<meta name="robots" content="nofollow">`)],
@@ -94,7 +127,7 @@ export async function startWorld() {
   const serverLog = [];
   const proc = spawn(process.execPath, ["server/main.ts"], {
     cwd: ROOT,
-    env: { ...process.env, PORT: String(API_PORT), PGLITE_DIR: path.join(TMP, "db"), SEED_FILE: seedFile, DATABASE_URL: "", YUMON: "off" },
+    env: { ...process.env, PORT: String(API_PORT), PGLITE_DIR: path.join(TMP, "db"), SEED_FILE: seedFile, DATABASE_URL: "", YUMON: yumon ? "on" : "off" },
     stdio: ["ignore", "pipe", "pipe"],
   });
   proc.stdout.on("data", (d) => serverLog.push(String(d)));

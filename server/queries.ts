@@ -80,6 +80,38 @@ export async function pages(db: Db, q: string, domain: string, limit: number, of
   return { total: n, rows };
 }
 
+/**
+ * Ranked full-text search over indexable pages (`websearch_to_tsquery`: quotes, `or`, `-word`).
+ * A title or URL substring match also counts, so queries with no lexemes ("c++", stop words) still
+ * find something. `snippet` marks matches with « ».
+ */
+export async function search(db: Db, q: string, limit: number, offset: number) {
+  const t0 = performance.now();
+  q = q.trim().slice(0, 200);
+  if (!q) return { q, total: 0, ms: 0, rows: [] };
+  const like = "%" + q.replace(/[\\%_]/g, (c) => "\\" + c) + "%";
+  const where = `not p.noindex and (p.search @@ tq.q or p.title ilike $2 or p.url ilike $2)`;
+  const rows = await db.query(
+    `with tq as (select websearch_to_tsquery('english', $1) as q),
+     hits as (
+       select p.url_id, ts_rank_cd(p.search, tq.q, 32) + case when p.title ilike $2 then 0.5 else 0 end as score
+       from pages p, tq where ${where}
+       order by score desc, p.fetched_at desc limit $3 offset $4)
+     select p.url_id as id, p.url, p.domain, p.title, p.description, p.og_image, p.favicon, p.site_name, p.tags,
+            p.lang, p.word_count, p.fetched_at, round(h.score::numeric, 4)::float8 as score,
+            ts_headline('english', coalesce(nullif(p.description, ''), '') || ' ' || left(coalesce(p.body, ''), 4000), tq.q,
+              'StartSel=«, StopSel=», MaxWords=28, MinWords=12, MaxFragments=2, FragmentDelimiter=" … "') as snippet
+     from hits h join pages p on p.url_id = h.url_id, tq
+     order by h.score desc, p.fetched_at desc`,
+    [q, like, limit, offset],
+  );
+  const [{ n }] = await db.query<{ n: number }>(
+    `with tq as (select websearch_to_tsquery('english', $1) as q) select count(*)::int as n from pages p, tq where ${where}`,
+    [q, like],
+  );
+  return { q, total: n, ms: Math.round(performance.now() - t0), rows };
+}
+
 export async function page(db: Db, id: string) {
   const [p] = await db.query(
     `select p.*, u.depth, u.source, u.discovered_from, src.url as discovered_from_url

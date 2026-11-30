@@ -42,7 +42,7 @@ try {
 
   browser = await chromium.launch({ channel: "chrome", headless: true });
   page = await browser.newPage({ viewport: { width: 1360, height: 1000 } });
-  await page.goto(API + "/");
+  await page.goto(API + "/monitor");
   const pill = page.getByTestId("crawl-state");
 
   await scenario("Starting a crawl from the browser", async () => {

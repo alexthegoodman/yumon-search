@@ -1,5 +1,5 @@
-// Crawler API + SSE for the monitoring UI. In dev, Vite proxies /api here; after
-// `npm run build` this server also serves dist/ so one process is enough.
+// Crawler + search API and SSE for the UIs. In dev, Vite proxies /api here; after `npm run build`
+// this server also serves dist/ (search page at /, monitor at /monitor) so one process is enough.
 //   npm run crawler          (PORT=8787, DATABASE_URL unset = PGlite in data/pglite)
 import fs from "node:fs/promises";
 import http from "node:http";
@@ -41,6 +41,7 @@ route("GET", "/api/stats", async () => Q.stats(db));
 route("GET", "/api/timeline", async (_r, u) => Q.timeline(db, int(u, "minutes", 60, 1440) || 60));
 route("GET", "/api/domains", async (_r, u) => Q.domains(db, param(u, "q"), param(u, "sort", "queued"), int(u, "limit", 200, 2000)));
 route("GET", "/api/pages", async (_r, u) => Q.pages(db, param(u, "q"), param(u, "domain"), int(u, "limit", 50, 500), int(u, "offset", 0, 1e9)));
+route("GET", "/api/search", async (_r, u) => Q.search(db, param(u, "q"), int(u, "limit", 50, 200) || 50, int(u, "offset", 0, 1e6)));
 route("GET", "/api/pages/:id", async (req) => {
   const p = await Q.page(db, (req as any).params.id);
   if (!p) throw Object.assign(new Error("no such page"), { status: 404 });
@@ -174,6 +175,8 @@ const server = http.createServer(async (req, res) => {
     }
     return;
   }
+  // Search page at /, crawler monitor at /monitor (its tabs are hash routes).
+  if (req.method === "GET" && url.pathname.replace(/\/$/, "") === "/monitor" && (await serveStatic("/monitor.html", res))) return;
   if (req.method === "GET" && !url.pathname.startsWith("/api/") && ((await serveStatic(url.pathname, res)) || (await serveStatic("/", res)))) return;
   res.writeHead(404, { "content-type": "application/json" });
   res.end(JSON.stringify({ error: "not found" }));

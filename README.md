@@ -1,18 +1,26 @@
 # Yumon Search
 
-A polite web crawler seeded from `docs/product-urls.json`, with a React monitor that starts and
-watches crawls in the browser.
+A polite web crawler seeded from `docs/product-urls.json`, a search page over what it stored (with
+Yumon chat beside the results), and a React monitor that starts and watches crawls in the browser.
 
 ## Run it
 
 ```sh
 npm install
 npm run crawler   # API + crawler on http://127.0.0.1:8787 (PGlite database in data/pglite)
-npm run dev       # monitor on http://localhost:5173, proxies /api to the crawler
+npm run dev       # search on http://localhost:5173, monitor on /monitor, proxies /api to the crawler
 ```
 
-Or `npm run build && npm start` to serve the built monitor from the crawler on :8787.
-Click **Start crawl** in the monitor. Seeds are each entry's `url` and `repo`.
+Or `npm run build && npm start` to serve both from the crawler on :8787 (search at `/`, monitor at
+`/monitor`). Click **Start crawl** in the monitor.
+
+## Search page
+
+`src/search/`: search bar on top, Yumon chat in the left third, results sheet in the right two
+thirds (small OG image left of the title, falling back to the favicon, then the domain's letter;
+sortable columns, 50 per page). Searches run only on Enter or the button; each one starts a new
+search and a new chat opened with the query. Follow-ups send earlier turns as `memories`. `?q=`
+is in the URL, `/` focuses the search bar. Seeds are each entry's `url` and `repo`.
 
 ## Yumon chat
 
@@ -88,6 +96,7 @@ endpoints are pre-loaded into an empty blacklist.
 | `PUT /api/settings` | partial update, clamped |
 | `GET /api/stats` · `GET /api/timeline?minutes=` | totals, requests per bucket by outcome |
 | `GET /api/domains?q=&sort=` · `GET /api/queue?status=&domain=` | |
+| `GET /api/search?q=&limit=&offset=` | ranked full-text (`websearch_to_tsquery` over a weighted `pages.search` tsvector, GIN) plus title/URL substring; noindex pages left out; `snippet` marks matches with « » |
 | `GET /api/pages?q=&domain=` · `GET /api/pages/:id` | detail includes links out and in |
 | `GET/POST /api/blacklist` · `DELETE /api/blacklist/:id` | |
 | `POST /api/seeds {url}` · `POST /api/seeds/reload` | |
@@ -100,6 +109,7 @@ endpoints are pre-loaded into an empty blacklist.
 ```sh
 npm test                           # tests/crawler.feature: politeness, extraction, robots, blacklist
 npm run build && npm run test:ui   # tests/monitor.feature: the monitor in Chrome, screenshots in test-output/
+npm run build && npm run test:search  # tests/search.feature: search page + Yumon chat in Chrome (needs link:yumon + a GPU)
 npm run test:yumon                 # tests/yumon.feature: int8 vs f32 logits on Dawn, chat API (needs link:yumon + a GPU)
 ```
 

@@ -6,7 +6,7 @@ Feature: Crawling monitor in the browser
 
   Background:
     Given the built monitor served by a crawler with the three mock sites as seeds
-    And the monitor is open in Chrome
+    And the monitor is open in Chrome at /monitor
 
   Scenario: Starting a crawl from the browser
     Given the state pill reads "idle"

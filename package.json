@@ -14,6 +14,7 @@
     "test": "node tests/crawler.test.mjs",
     "test:ui": "node tests/monitor.test.mjs",
     "test:yumon": "node tests/yumon.test.mjs",
+    "test:search": "node tests/search.test.mjs",
     "link:yumon": "node scripts/link-yumon.mjs"
   },
   "dependencies": {
