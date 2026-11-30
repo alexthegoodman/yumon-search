@@ -1,0 +1,254 @@
+[
+  {
+    "slug": "2026-09-08-relaticle-approval-gated-ai-crm",
+    "product": "Relaticle",
+    "url": "https://relaticle.com",
+    "repo": "https://github.com/relaticle/relaticle"
+  },
+  {
+    "slug": "2026-09-09-mastra-factory-agent-sdlc",
+    "product": "Mastra Factory",
+    "url": "https://mastra.ai/factory",
+    "repo": "https://github.com/mastra-ai/mastra"
+  },
+  {
+    "slug": "2026-09-10-openobserve-ai-observability",
+    "product": "OpenObserve AI Observability",
+    "url": "https://openobserve.ai/",
+    "repo": "https://github.com/openobserve/openobserve"
+  },
+  {
+    "slug": "2026-09-16-weave-router-2",
+    "product": "Weave Router 2.0",
+    "url": "https://weaveos.com/products/router",
+    "repo": "https://github.com/weave-os/router"
+  },
+  {
+    "slug": "2026-09-21-ruby-utcp-tool-calling",
+    "product": "Ruby UTCP",
+    "url": "https://www.utcp.io",
+    "repo": "https://github.com/universal-tool-calling-protocol/ruby-utcp"
+  },
+  {
+    "slug": "2026-09-21-termphin-persistent-ssh-agent",
+    "product": "Termphin",
+    "url": "https://termphin.dev/",
+    "repo": "https://github.com/Termphin/termphin-agent"
+  },
+  {
+    "slug": "2026-09-22-prowler-cloud-agentic-security",
+    "product": "Prowler Cloud",
+    "url": "https://prowler.com/prowler-cloud",
+    "repo": "https://github.com/prowler-cloud/prowler"
+  },
+  {
+    "slug": "2026-09-24-opaline-session-analytics-secret-filter",
+    "product": "Opaline",
+    "url": "https://opaline.so",
+    "repo": "https://github.com/opalinehq/cli"
+  },
+  {
+    "slug": "2026-09-25-devtv-disabled-channels-still-fetch",
+    "product": "DEV·TV",
+    "url": "https://shouvik12.github.io/devtv/",
+    "repo": "https://github.com/shouvik12/devtv"
+  },
+  {
+    "slug": "2026-09-28-vantage-agent-guardrails-secret-warning",
+    "product": "Vantage",
+    "url": null,
+    "repo": "https://github.com/Jovan158/vantage.ai"
+  },
+  {
+    "slug": "2026-09-29-ifixai-grader-independence-self-eval-gap",
+    "product": "iFixAi",
+    "url": null,
+    "repo": "https://github.com/ifixai-ai/iFixAi"
+  },
+  {
+    "slug": "2026-09-30-bruto-in-repo-board-agent-reversion-gap",
+    "product": "Bruto",
+    "url": "https://jimy-k4.github.io/bruto/",
+    "repo": "https://github.com/jimy-k4/bruto"
+  },
+  {
+    "slug": "2026-09-30-gitbot-multi-agent-hub-sandbox-gap",
+    "product": "GitBot",
+    "url": null,
+    "repo": "https://github.com/gitbot-hq/GitBot"
+  },
+  {
+    "slug": "2026-10-01-firetower-remote-agent-worktree-reclaim-gap",
+    "product": "Firetower",
+    "url": null,
+    "repo": "https://github.com/firetower-cloud/firetower"
+  },
+  {
+    "slug": "2026-10-03-scmd-claude-memory-review-index-hook-gap",
+    "product": "SCMD",
+    "url": null,
+    "repo": "https://github.com/nelsonjohnsolo/scmd"
+  },
+  {
+    "slug": "2026-10-05-devpit-windows-terminal-first-character-gap",
+    "product": "devpit",
+    "url": null,
+    "repo": "https://github.com/jholhewres/devpit"
+  },
+  {
+    "slug": "2026-10-06-openbot-multi-agent-workspace-review-confinement-gap",
+    "product": "OpenBot",
+    "url": null,
+    "repo": "https://github.com/nightly-labs/openbot"
+  },
+  {
+    "slug": "2026-10-07-databench-collaborative-data-workspace-review",
+    "product": "Databench",
+    "url": "https://alkera.ai",
+    "repo": "https://github.com/AlkeraAI/Databench"
+  },
+  {
+    "slug": "2026-10-09-busabase-agent-system-of-record-review",
+    "product": "Busabase",
+    "url": "https://busabase.com",
+    "repo": "https://github.com/busabase/busabase"
+  },
+  {
+    "slug": "2026-10-10-lune-scientific-agent-search-review",
+    "product": "Lune",
+    "url": "https://luneresearch.com",
+    "repo": "https://github.com/RetrogradeLabs/lune-mcp-server"
+  },
+  {
+    "slug": "2026-10-11-farol-coding-agent-terminal-review",
+    "product": "Farol",
+    "url": "https://farol.sh",
+    "repo": "https://github.com/snowztech/farol"
+  },
+  {
+    "slug": "2026-10-13-photocraft-clean-room-photoshop-rust-review",
+    "product": "PhotoCraft",
+    "url": "https://getartcraft.com/apps/photocraft",
+    "repo": "https://github.com/storytold/photocraft"
+  },
+  {
+    "slug": "2026-10-13-rexadb-multi-database-studio-review",
+    "product": "RexaDB",
+    "url": "https://www.rexadb.app",
+    "repo": "https://github.com/RexaDB/RexaDB"
+  },
+  {
+    "slug": "2026-10-13-xiryn-local-personal-agent-docker-workstation-review",
+    "product": "Xiryn",
+    "url": "https://xiryn.com",
+    "repo": "https://github.com/SouravBeraAkaSpeed/xiryn"
+  },
+  {
+    "slug": "2026-10-18-shim-cli-coding-agent-privacy-proxy-review",
+    "product": "shim-cli",
+    "url": "https://getshim.tech/products/shim-cli",
+    "repo": "https://github.com/GetSHIM/shim-cli"
+  },
+  {
+    "slug": "2026-10-21-agentpet-desktop-companion-coding-agents-review",
+    "product": "AgentPet",
+    "url": "https://agentpet.thenightwatcher.online",
+    "repo": "https://github.com/ntd4996/agentpet"
+  },
+  {
+    "slug": "2026-10-21-snyvi-multi-agent-workspace-viewer-review",
+    "product": "snyvi",
+    "url": "https://snyvi.com",
+    "repo": "https://github.com/snymrova/snyvi"
+  },
+  {
+    "slug": "2026-10-22-headroom-context-optimization-proxy-review",
+    "product": "Headroom",
+    "url": "https://extraheadroom.com",
+    "repo": "https://github.com/headroomlabs-ai/headroom"
+  },
+  {
+    "slug": "2026-10-24-dif-git-markdown-feature-flags-review",
+    "product": "Dif",
+    "url": "https://dif.sh",
+    "repo": "https://github.com/dif-sh/dif"
+  },
+  {
+    "slug": "2026-10-26-desigma-rust-native-design-tool-review",
+    "product": "Desigma",
+    "url": "https://desigma.org",
+    "repo": "https://github.com/deepfounder-ai/desigma"
+  },
+  {
+    "slug": "2026-10-27-openradview-medical-imaging-mpr-wgpu-review",
+    "product": "OpenRadView",
+    "url": "https://gyorgy.sh",
+    "repo": "https://github.com/gyorgysh/openradview"
+  },
+  {
+    "slug": "2026-10-31-awaitio-code-first-typescript-internal-tools-review",
+    "product": "AwaitIO",
+    "url": "https://awaitio.com",
+    "repo": "https://github.com/AwaitIO/awaitio"
+  },
+  {
+    "slug": "2026-11-02-beacon-agent-telemetry-cross-harness-memory-review",
+    "product": "Beacon",
+    "url": "https://beacon.sh",
+    "repo": "https://github.com/Asymptote-Labs/agent-beacon"
+  },
+  {
+    "slug": "2026-11-03-wavefunction-desktop-coding-agent-macos-review",
+    "product": "Wavefunction",
+    "url": "https://www.wavefunction.si",
+    "repo": "https://github.com/stoyan-stoyanov/wavefunction"
+  },
+  {
+    "slug": "2026-11-04-openmail-agent-email-infrastructure-mcp-review",
+    "product": "OpenMail",
+    "url": "https://openmail.sh",
+    "repo": "https://github.com/openmailsh/cli"
+  },
+  {
+    "slug": "2026-11-10-appubot-desktop-ai-teammates-byoai-review",
+    "product": "AppuBot",
+    "url": "https://appubot.com",
+    "repo": "https://github.com/sarthakguptadev/appubot"
+  },
+  {
+    "slug": "2026-11-10-modern-web-guidance-skills-cli-review",
+    "product": "Modern Web Guidance",
+    "url": "https://developer.chrome.com/docs/modern-web-guidance",
+    "repo": "https://github.com/GoogleChrome/modern-web-guidance"
+  },
+  {
+    "slug": "2026-11-11-orca-agentic-ide-parallel-worktrees-review",
+    "product": "Orca",
+    "url": "https://onorca.dev",
+    "repo": "https://github.com/stablyai/orca"
+  },
+  {
+    "slug": "2026-11-14-captureflow-open-source-screen-recorder-mcp-review",
+    "product": "CaptureFlow",
+    "url": "https://captureflow.dev",
+    "repo": "https://github.com/sardorml/captureflow"
+  },
+  {
+    "slug": "2026-11-14-kiri-lightweight-container-runtime-docker-alternative-review",
+    "product": "Kiri",
+    "url": "https://runkiri.com",
+    "repo": "https://github.com/libracoder/kiri"
+  },
+  {
+    "slug": "2026-11-21-agentmash-multiplayer-ai-coding-agents-review",
+    "product": "Agentmash",
+    "url": "https://agentmash.dev",
+    "repo": "https://github.com/agentmash-dev/agentmash-cli"
+  },
+  {
+    "slug": "2026-11-21-filament-open-source-data-replication-cdc-engine-review",
+    "product": "Filament by Galaxy",
+    "url": "https://getgalaxy.io/filament",
+    "repo": "https://github.com/galaxy-io/filament"
+  }
+]
