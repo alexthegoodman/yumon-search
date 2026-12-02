@@ -2,7 +2,7 @@
 // (route a request, open a station, build a launch kit), plus a 4x4 grid of sampled concepts for any
 // Gherkin station; every run becomes a sheet.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { runStream, type StudioInfo, studioInfo } from "./client.ts";
+import { grammarLock, runStream, setGrammarLock, type StudioInfo, studioInfo } from "./client.ts";
 import { freshCells, GridSheet, newSeed } from "./Concepts.tsx";
 import { guessKit, KIT_STATIONS, kitBriefs } from "./kit.ts";
 import type { Brief } from "./repair.ts";
@@ -37,6 +37,7 @@ export function StudioApp() {
   const [building, setBuilding] = useState<string | null>(null);
   const [drawing, setDrawing] = useState<string | null>(null);
   const [conceptMode, setConceptMode] = useState(false);
+  const [lock, setLock] = useState(grammarLock);
   const sheetsRef = useRef(sheets);
   /** The grid being drawn and how to stop it. */
   const drawAbort = useRef<{ key: string; abort: AbortController } | null>(null);
@@ -201,6 +202,17 @@ export function StudioApp() {
         <span className="bar-status" data-ok={!infoErr}>
           {infoErr ? `server: ${infoErr}` : info ? `${loaded}/12 warm · ${info.waiting} queued` : "connecting"}
         </span>
+        <label className="bar-lock" title="Gherkin stations may only write lines from the grammar their model was trained on (slots stay free text)">
+          <input
+            type="checkbox"
+            checked={lock}
+            onChange={(e) => {
+              setGrammarLock(e.target.checked);
+              setLock(e.target.checked);
+            }}
+          />
+          grammar lock
+        </label>
       </header>
 
       {/* <section className="hero">

@@ -75,7 +75,8 @@ export const RENDER: Partial<Record<StationId, (p: RenderProps) => ReactNode>> =
 };
 
 const num = (id: StationId) => String(STATIONS.findIndex((s) => s.id === id) + 1).padStart(2, "0");
-const secs = (r?: RunResult) => (r ? `${r.tokens} tokens · ${((r.prefillMs + r.msPerToken * r.tokens) / 1000).toFixed(1)} s` : "");
+const secs = (r?: RunResult) =>
+  r ? `${r.tokens} tokens · ${((r.prefillMs + r.msPerToken * r.tokens) / 1000).toFixed(1)} s${r.constrained ? ` · ${r.overridden ?? 0} masked` : ""}` : "";
 
 /** The text a run sends for a station and brief. */
 export function inputFor(station: Station, brief: Brief) {

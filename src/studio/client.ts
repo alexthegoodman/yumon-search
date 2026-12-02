@@ -11,6 +11,27 @@ export interface RunResult {
   ended: Ended;
   msPerToken: number;
   prefillMs: number;
+  /** Decoding was held to the checkpoint's grammar. */
+  constrained?: boolean;
+  /** Steps where the model's top token was off the grammar and was masked. */
+  overridden?: number;
+}
+
+// Grammar lock: Gherkin runs mask tokens off the station's grammar (server default). Per browser.
+const LOCK = "yumon-studio-grammar-lock";
+let lock = (() => {
+  try {
+    return localStorage.getItem(LOCK) !== "off";
+  } catch {
+    return true;
+  }
+})();
+export const grammarLock = () => lock;
+export function setGrammarLock(on: boolean) {
+  lock = on;
+  try {
+    localStorage.setItem(LOCK, on ? "on" : "off");
+  } catch {}
 }
 
 export interface StudioInfo {
@@ -25,6 +46,8 @@ export interface RunInput {
   temperature?: number;
   seed?: number;
   maxTokens?: number;
+  /** Default: the grammar lock setting. */
+  constrain?: boolean;
 }
 
 export async function studioInfo(): Promise<StudioInfo> {
@@ -35,7 +58,7 @@ export async function studioInfo(): Promise<StudioInfo> {
 
 /** Streams one run. `onText` gets the continuation so far. Abort with `signal` (the server stops too). */
 export async function runStream(input: RunInput, onText: (text: string) => void, signal?: AbortSignal): Promise<RunResult> {
-  const r = await fetch("/api/studio/run/stream", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input), signal });
+  const r = await fetch("/api/studio/run/stream", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ constrain: lock, ...input }), signal });
   if (!r.ok || !r.body) {
     const body = await r.json().catch(() => ({}));
     throw new Error(body.error ?? `run failed: ${r.status}`);

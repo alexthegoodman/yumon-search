@@ -5,7 +5,8 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as hf from "hyperfield";
-import { type Memory, type Yumon, type YumonConfig, TURN_STOPS, chatPromptIds, cleanReply, fromStateDict, generate, rawPromptIds, weightBytes } from "./model.ts";
+import { type CompiledGrammar, constraint } from "./constrain.ts";
+import { type Memory, type Yumon, type YumonConfig, TURN_STOPS, chatPromptIds, cleanReply, decodeText, fromStateDict, generate, rawPromptIds, weightBytes } from "./model.ts";
 
 export const WEIGHTS = "model-int8.safetensors";
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -148,15 +149,18 @@ export interface Continuation {
   ended: "eos" | "length" | "context" | "stopped";
   msPerToken: number;
   prefillMs: number;
+  /** With a grammar: steps where the model's own top token was off the grammar and was masked. */
+  overridden?: number;
 }
 
 /**
  * Plain continuation for checkpoints trained on whole texts ([BOS] text [EOS]: the Studio
  * specialists). Greedy unless told otherwise; runs until EOS, maxTokens or the context is full.
  */
-export async function continueText(yumon: Yumon, text: string, onText: (text: string) => void, opts: ReplyOptions = {}): Promise<Continuation> {
-  const { temperature = 0, topK = 10, maxTokens = 480, seed, signal } = opts;
+export async function continueText(yumon: Yumon, text: string, onText: (text: string) => void, opts: ReplyOptions & { grammar?: CompiledGrammar } = {}): Promise<Continuation> {
+  const { temperature = 0, topK = 10, maxTokens = 480, seed, signal, grammar } = opts;
   const ids = rawPromptIds(yumon.tokenizer, text);
+  let overridden: number | undefined;
   const context = yumon.config.max_seq_len;
   if (ids.length >= context - 8) throw Object.assign(new Error(`prompt is ${ids.length} tokens, the context is ${context}`), { status: 400 });
   let raw = "";
@@ -171,6 +175,8 @@ export async function continueText(yumon: Yumon, text: string, onText: (text: st
       topK,
       rng: new hf.Rng((seed ?? Date.now()) >>> 0),
       kvCache: true,
+      // Judged on the prompt as the model sees it (the tokenizer lowercases).
+      constraint: grammar ? constraint(grammar, decodeText(yumon.tokenizer, ids)) : undefined,
       onToken: (got, t) => {
         at.push(performance.now());
         raw = t;
@@ -182,6 +188,7 @@ export async function continueText(yumon: Yumon, text: string, onText: (text: st
     raw = out.text;
     tokens = out.ids.length;
     stepTimes = out.stepTimes;
+    overridden = out.overridden;
   } catch (e) {
     if (!(e instanceof Stopped)) throw e;
     stopped = true;
@@ -190,5 +197,5 @@ export async function continueText(yumon: Yumon, text: string, onText: (text: st
   const msPerToken = (span[span.length - 1] - span[0]) / Math.max(1, span.length - 1);
   const prefillMs = stepTimes.length ? stepTimes[0] * 1000 : at.length > 1 ? at[1] - at[0] : 0;
   const ended = stopped ? "stopped" : ids.length + tokens >= context ? "context" : tokens >= maxTokens ? "length" : "eos";
-  return { text: raw, tokens, promptTokens: ids.length, ended, msPerToken, prefillMs };
+  return { text: raw, tokens, promptTokens: ids.length, ended, msPerToken, prefillMs, ...(overridden !== undefined ? { overridden } : {}) };
 }

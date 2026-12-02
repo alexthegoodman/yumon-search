@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gpu } from "../yumon/queue.ts";
 import { type Grammar, readGrammar } from "./grammar.ts";
+import { type CompiledGrammar, compileGrammar } from "../yumon/constrain.ts";
 import { type Continuation, type Loaded, continueText, loadYumon } from "../yumon/runtime.ts";
 import { CATEGORIES, EXTRACT_SCHEMAS, type RunOptions, SPECIALISTS, SUMMARY_STYLES, type SpecialistId, buildPrompt } from "./specialists.ts";
 
@@ -20,12 +21,16 @@ export interface RunRequest {
   topK?: number;
   maxTokens?: number;
   seed?: number;
+  /** Gherkin specialists: mask tokens off the checkpoint's grammar (default true). */
+  constrain?: boolean;
 }
 
 export interface RunResult extends Continuation {
   specialist: SpecialistId;
   /** The exact text the model continued. */
   prompt: string;
+  /** Whether decoding was held to the grammar (false: off by request, or no grammar.json). */
+  constrained: boolean;
 }
 
 const bad = (msg: string) => Object.assign(new Error(msg), { status: 400 });
@@ -52,12 +57,15 @@ export function parseRun(body: any): RunRequest {
     topK: num(body?.topK, "topK", 1, 100),
     maxTokens: num(body?.maxTokens, "maxTokens", 1, MAX_TOKENS),
     seed: num(body?.seed, "seed", 0, 2 ** 32 - 1),
+    constrain: body?.constrain === undefined ? undefined : body.constrain === true || body.constrain === "true" ? true : body.constrain === false || body.constrain === "false" ? false : (() => { throw bad("constrain must be true or false"); })(),
   };
 }
 
 interface Slot {
   status: "off" | "loading" | "ready" | "error";
   loaded?: Loaded;
+  /** The model folder's grammar.json, compiled for decoding (null: none). */
+  grammar?: CompiledGrammar | null;
   error?: string;
   promise?: Promise<Loaded>;
   runs: number;
@@ -77,8 +85,9 @@ export class StudioService {
     if (slot.promise) return slot.promise;
     slot.status = "loading";
     const dir = path.join(MODELS, `${SPECIALISTS[id].model}-int8`);
-    slot.promise = loadYumon(dir).then(
-      (l) => {
+    slot.promise = Promise.all([loadYumon(dir), readGrammar(dir)]).then(
+      ([l, g]) => {
+        slot.grammar = g ? compileGrammar(g.templates) : null;
         slot.status = "ready";
         slot.loaded = l;
         this.log("info", `studio: ${id} (${SPECIALISTS[id].model}) on ${l.backend}, loaded in ${(l.loadMs / 1000).toFixed(1)} s`);
@@ -135,6 +144,7 @@ export class StudioService {
     const s = SPECIALISTS[req.specialist];
     const prompt = buildPrompt(s, req.text, req.options);
     const { yumon } = await this.load(s.id);
+    const grammar = s.mode === "gherkin" && req.constrain !== false ? this.slots.get(s.id)!.grammar ?? undefined : undefined;
     return gpu.run(async () => {
       const out = await continueText(yumon, prompt, onText, {
         temperature: req.temperature ?? 0,
@@ -142,9 +152,10 @@ export class StudioService {
         maxTokens: req.maxTokens ?? MAX_TOKENS,
         seed: req.seed,
         signal,
+        grammar,
       });
       this.slots.get(s.id)!.runs++;
-      return { ...out, specialist: s.id, prompt };
+      return { ...out, specialist: s.id, prompt, constrained: !!grammar };
     }, signal);
   }
 }

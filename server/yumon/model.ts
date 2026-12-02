@@ -794,6 +794,11 @@ export interface GenerateOptions {
   onToken?: (ids: number[], text: string) => void;
   /** End early once the text contains one of these (e.g. TURN_STOPS). */
   stop?: string[];
+  /**
+   * Only sample tokens this allows (server/yumon/constrain.ts). Candidates are taken in logit
+   * order until topK allowed ones are found (1 when greedy); EOS only where it may end.
+   */
+  constraint?: { allows(text: string): boolean; canEnd(): boolean; push(text: string): void };
 }
 
 export interface Generation {
@@ -801,6 +806,16 @@ export interface Generation {
   text: string;
   /** Seconds per token, by step. */
   stepTimes: number[];
+  /** With a constraint: steps where the model's own top token was masked (not allowed). */
+  overridden?: number;
+}
+
+const tokenTexts = new WeakMap<hf.text.Tokenizer, string[]>();
+/** Each id's text; in this vocabulary decode(ids) is exactly their concatenation. */
+export function tokenTextTable(tok: hf.text.Tokenizer, vocab: number): string[] {
+  let t = tokenTexts.get(tok);
+  if (!t) tokenTexts.set(tok, (t = Array.from({ length: vocab }, (_, i) => decodeText(tok, [i]))));
+  return t;
 }
 
 /**
@@ -809,7 +824,9 @@ export interface Generation {
  * step only the newest token; stepTimes[0] is that prefill.
  */
 export async function generate({ model, tokenizer }: Yumon, prompt: number[], opts: GenerateOptions = {}): Promise<Generation> {
-  const { maxTokens = 200, temperature = 0.9, topK = 10, rng = new hf.Rng(Date.now() >>> 0), kvCache = true, onToken, stop = [] } = opts;
+  const { maxTokens = 200, temperature = 0.9, topK = 10, rng = new hf.Rng(Date.now() >>> 0), kvCache = true, onToken, stop = [], constraint } = opts;
+  const texts = constraint ? tokenTextTable(tokenizer, model.cfg.vocab_size) : [];
+  let overridden = 0;
   const ids = [...prompt];
   const out: number[] = [];
   const stepTimes: number[] = [];
@@ -820,7 +837,19 @@ export async function generate({ model, tokenizer }: Yumon, prompt: number[], op
       const t0 = performance.now();
       const feed = kvCache ? ids.slice(cache.length) : ids;
       const logits = await hf.scope(async () => hf.noGrad(() => model.logitsFor(feed, { lastOnly: true, cache: kvCache ? cache : undefined })).data());
-      const next = temperature <= 0 ? argmax(logits) : sampleTopK(logits, temperature, topK, rng);
+      let next: number;
+      if (constraint) {
+        const order = Array.from(logits.keys()).sort((a, b) => logits[b] - logits[a]);
+        const want = temperature <= 0 ? 1 : topK;
+        const allowed: number[] = [];
+        for (const id of order) {
+          if (id === EOS ? constraint.canEnd() : id > EOS && texts[id] !== "" && constraint.allows(texts[id])) allowed.push(id);
+          if (allowed.length >= want) break;
+        }
+        next = allowed.length === 0 ? EOS : temperature <= 0 ? allowed[0] : sampleFrom(logits, allowed, temperature, rng);
+        if (allowed[0] !== order[0]) overridden++;
+        if (next !== EOS) constraint.push(texts[next]);
+      } else next = temperature <= 0 ? argmax(logits) : sampleTopK(logits, temperature, topK, rng);
       stepTimes.push((performance.now() - t0) / 1000);
       if (next === PAD || next === EOS) break;
       ids.push(next);
@@ -832,7 +861,7 @@ export async function generate({ model, tokenizer }: Yumon, prompt: number[], op
   } finally {
     cache.dispose();
   }
-  return { ids: out, text: decode(), stepTimes };
+  return { ids: out, text: decode(), stepTimes, ...(constraint ? { overridden } : {}) };
 }
 
 export function argmax(v: Float32Array): number {
@@ -849,6 +878,15 @@ export function topK(logits: Float32Array, k: number, temperature = 1): { id: nu
   const e = scaled.map((v) => Math.exp(v - m));
   const z = e.reduce((a, b) => a + b, 0);
   return idx.map((id, i) => ({ id, p: e[i] / z }));
+}
+
+/** Samples one of `ids` (highest logit first) by softmax(logit / temperature). */
+function sampleFrom(logits: Float32Array, ids: number[], temperature: number, rng: hf.Rng): number {
+  const m = logits[ids[0]] / temperature;
+  const e = ids.map((i) => Math.exp(logits[i] / temperature - m));
+  let r = rng.next() * e.reduce((a, b) => a + b, 0);
+  for (let i = 0; i < ids.length; i++) if ((r -= e[i]) <= 0) return ids[i];
+  return ids[ids.length - 1];
 }
 
 function sampleTopK(logits: Float32Array, temperature: number, k: number, rng: hf.Rng): number {
