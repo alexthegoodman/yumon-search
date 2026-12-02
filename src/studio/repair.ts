@@ -4,7 +4,6 @@
 // logs a Fix, so the UI can list every change and show the raw output next to the repaired one.
 import { type Spec, type Step, parse, serialize } from "./gherkin.ts";
 import { fill, hasGrammar, match } from "./grammar.ts";
-import { SINGULAR } from "./grammar.gen.ts";
 
 export interface Fix {
   kind: "dedupe" | "cut" | "rename" | "retarget" | "clamp";
@@ -76,7 +75,7 @@ function rewrite(id: string, spec: Spec, edit: (key: string, slots: Record<strin
     for (const step of block) {
       const m = match(id, step.text);
       if (!m || !edit(m.key, m.slots)) continue;
-      const next = fill(id, m.key, m.slots);
+      const next = fill(id, m.template, m.slots);
       if (!same(next, step.text)) {
         step.text = next;
         n++;
@@ -88,8 +87,6 @@ function rewrite(id: string, spec: Spec, edit: (key: string, slots: Record<strin
 
 export function singularize(plural: string): string {
   const p = plural.trim().toLowerCase();
-  const hit = SINGULAR.find(([many]) => many === p);
-  if (hit) return hit[1];
   if (p.endsWith("ies")) return p.slice(0, -3) + "y";
   if (/(ches|shes|sses|xes)$/.test(p)) return p.slice(0, -2);
   if (p.endsWith("s") && !p.endsWith("ss")) return p.slice(0, -1);

@@ -3,6 +3,7 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gpu } from "../yumon/queue.ts";
+import { type Grammar, readGrammar } from "./grammar.ts";
 import { type Continuation, type Loaded, continueText, loadYumon } from "../yumon/runtime.ts";
 import { CATEGORIES, EXTRACT_SCHEMAS, type RunOptions, SPECIALISTS, SUMMARY_STYLES, type SpecialistId, buildPrompt } from "./specialists.ts";
 
@@ -93,6 +94,28 @@ export class StudioService {
     );
     return slot.promise;
   }
+
+  /**
+   * The grammar.json of every Gherkin specialist, read from its model folder (no weights loaded).
+   * A Gherkin specialist without one is reported, not skipped silently: its model folder predates
+   * grammar.json, so rerun yumon-pet's export and `npm run link:studio`.
+   */
+  async grammar(): Promise<{ grammars: Partial<Record<SpecialistId, Grammar>>; missing: SpecialistId[] }> {
+    const grammars: Partial<Record<SpecialistId, Grammar>> = {};
+    const missing: SpecialistId[] = [];
+    for (const s of Object.values(SPECIALISTS)) {
+      if (s.mode !== "gherkin") continue;
+      const g = await readGrammar(path.join(MODELS, `${s.model}-int8`));
+      if (g) grammars[s.id] = g;
+      else missing.push(s.id);
+    }
+    if (missing.length && !this.warned) {
+      this.warned = true;
+      this.log("error", `studio: no grammar.json for ${missing.join(", ")} - rerun the export and npm run link:studio`);
+    }
+    return { grammars, missing };
+  }
+  private warned = false;
 
   info() {
     return {

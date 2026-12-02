@@ -84,6 +84,7 @@ route("GET", "/api/yumon", async () => yumon.info());
 route("POST", "/api/yumon/chat", async (_r, _u, body) => yumon.chat(parseChat(body)));
 
 route("GET", "/api/studio", async () => studio.info());
+route("GET", "/api/studio/grammar", async () => studio.grammar());
 route("POST", "/api/studio/run", async (_r, _u, body) => studio.run(parseRun(body)));
 
 /**

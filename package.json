@@ -17,7 +17,8 @@
     "test:search": "node tests/search.test.mjs",
     "test:studio": "node tests/studio.test.mjs",
     "link:yumon": "node scripts/link-yumon.mjs",
-    "link:studio": "node scripts/link-yumon.mjs --studio"
+    "link:studio": "node scripts/link-yumon.mjs --studio",
+    "test:grammar": "node tests/studio-grammar.test.mjs"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.1",
