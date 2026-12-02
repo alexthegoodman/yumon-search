@@ -284,6 +284,7 @@ table.api { width: 100%; border-collapse: collapse; font-size: 13px; }
 .asset-parts { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 3px; font: 12px var(--mono); color: var(--paper-2); }
 .asset-parts b { color: var(--paper); font-family: var(--display); }
 .asset-parts i { color: var(--paper-3); font-style: normal; }
+.asset-parts em { color: #ff8a65; font-style: normal; }
 
 /* ---- concept grid ---- */
 .command-ways .concept-toggle[aria-pressed='true'] { background: var(--paper); color: var(--ink); border-color: var(--paper); }

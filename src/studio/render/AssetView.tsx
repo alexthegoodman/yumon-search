@@ -1,96 +1,317 @@
-// asset_3d: the spec built in Three.js, one part per scenario that creates geometry. A part is
-// named by its When line ("the handle is positioned"), placed by "move it to" or "attach it to the
-// <side> of the <parent>", and repeated by "repeat N copies" / "mirror". The dashed box is the
-// Background's bounding box, so a part outside it is easy to see.
+// asset_3d (grammar v2, yumon-pet scripts/gherkin/asset_3d_ir.mjs): one part per scenario. A part
+// is a primitive with its local size (x = width, y = height, z = depth before rotation), a material
+// slot from the Background, and a center: "place it at x, y, z" or "set it on the <side> of the
+// <parent>" (centered on that face, touching it). Turns rotate it about its own center around world
+// axes, in order. Repeats copy it (along an axis, or around the vertical axis through the origin),
+// then mirrors reflect all copies through x = 0 / z = 0. The dashed box is the Background's size,
+// and any part reaching outside it is flagged in the list.
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
-import { type RenderProps, cap, first, lines } from "./util.ts";
+import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { type Line, type RenderProps, cap, first, lines } from "./util.ts";
 
-const COLORS: Record<string, string> = { oak: "#b07a45", charcoal: "#2b2b2e", cobalt: "#2f5fd0", amber: "#f0a020", ivory: "#efe8d6", copper: "#c0703a", sage: "#8fa98a", crimson: "#c0283c" };
-const MATS: Record<string, Partial<THREE.MeshPhysicalMaterialParameters>> = {
+// Keep in sync with yumon-pet scripts/gherkin/asset_3d_ir.mjs (COLORS, FINISHES).
+const COLORS: Record<string, string> = {
+  white: "#f2f2ee", ivory: "#efe8d6", cream: "#e8dcb8", sand: "#d8c39a", peach: "#f0c0a0",
+  tan: "#c09a6b", oak: "#b07a45", walnut: "#6b4428", brown: "#7a4a2a", rust: "#9a4a26",
+  charcoal: "#2b2b2e", black: "#141416", slate: "#4a5563", grey: "#8a8d93", silver: "#c4c8cc",
+  gold: "#d4a72c", brass: "#b89545", copper: "#c0703a", crimson: "#a8202f", red: "#d63a2f",
+  orange: "#e8772e", amber: "#f0a020", yellow: "#f2d03b", lime: "#9ccf3a", green: "#3f9a4a",
+  sage: "#8fa98a", olive: "#6b7a3a", forest: "#2f5a36", teal: "#2a8c8c", cyan: "#3cc8e0",
+  sky: "#7db8e8", cobalt: "#2f5fd0", navy: "#1f2d5a", purple: "#7a3fb0", violet: "#a07ae0",
+  pink: "#ec8fb8", rose: "#d0607a",
+};
+const FINISHES: Record<string, { roughness: number; metalness: number; transmission?: number; emissive?: number }> = {
   matte: { roughness: 0.9, metalness: 0 },
-  "brushed metal": { roughness: 0.35, metalness: 0.9 },
-  "glossy plastic": { roughness: 0.15, metalness: 0, clearcoat: 1 },
-  "painted wood": { roughness: 0.7, metalness: 0 },
-  "frosted glass": { roughness: 0.4, metalness: 0, transmission: 0.6, thickness: 0.5 },
+  satin: { roughness: 0.55, metalness: 0 },
+  glossy: { roughness: 0.2, metalness: 0 },
+  metallic: { roughness: 0.4, metalness: 0.9 },
+  polished: { roughness: 0.12, metalness: 1 },
+  glassy: { roughness: 0.1, metalness: 0, transmission: 0.7 },
+  glowing: { roughness: 0.5, metalness: 0, emissive: 1.5 },
+  wooden: { roughness: 0.7, metalness: 0 },
+  stone: { roughness: 0.95, metalness: 0 },
+};
+const LIGHTS: Record<string, [number, number, number, string, number][]> = {
+  "three-point studio": [[3, 4, 3, "#ffffff", 2], [-3, 2, 2, "#c8d4ff", 0.8], [0, 3, -3, "#ffffff", 1]],
+  "soft daylight": [[2, 5, 2, "#fff6e8", 1.6], [-2, 3, 2, "#e8f0ff", 0.8]],
+  "warm rim": [[-3, 3, -2, "#ffb066", 2], [3, 1.5, 2, "#ffd9a8", 1]],
+  "cool night": [[2, 4, 2, "#9fb8ff", 1.2], [-3, 2, -2, "#5a6cff", 0.8]],
 };
 
+type V3 = [number, number, number];
 export interface Part {
   name: string;
   scenario: number;
   prim: string;
-  size: [number, number, number];
-  pos: [number, number, number];
-  rot: [number, number, number];
+  size: V3;
+  slot: string;
+  taper?: number;
+  at?: V3;
   mount?: { side: string; parent: string };
-  copies?: { count: number; axis: string };
-  mirror?: string;
+  turns: [string, number][];
+  bevel?: number;
+  hollow?: number;
+  radial?: number;
+  linear?: { count: number; axis: string; step: number };
+  mirror: string[];
 }
 
-/** The spec as parts. Pure, so the list beside the view is exactly what was built. */
-export function partsOf(ls: ReturnType<typeof lines>): Part[] {
-  const parts = new Map<string, Part>();
-  const byScenario = new Map<number, string>();
+const n = (s: string | undefined, d = 0) => (Number.isFinite(Number(s)) ? Number(s) : d);
+const AXES = ["x", "y", "z"];
+const axisOf = (a: string | undefined) => (AXES.includes((a ?? "").trim().toLowerCase()) ? (a as string).trim().toLowerCase() : "y");
+
+/** The spec as parts, in scenario order. Pure, so the list beside the view is exactly what was built. */
+export function partsOf(ls: Line[]): Part[] {
+  const parts: Part[] = [];
+  const named = new Map<number, string>();
+  let cur: Part | null = null;
   for (const l of ls) {
     const m = l.m;
     if (!m || l.scenario < 0) continue;
     const s = m.slots;
-    if (m.key === "w.build" || m.key === "w.place") byScenario.set(l.scenario, s.part);
-    const name = byScenario.get(l.scenario);
-    if (!name) continue;
-    const ax = (a: string) => (a === "x" ? 0 : a === "y" ? 1 : 2);
-    if (m.key === "t_.prim") {
-      parts.set(name, { name, scenario: l.scenario, prim: s.prim, size: [Number(s.sx) || 0.5, Number(s.sy) || 0.5, Number(s.sz) || 0.5], pos: [0, 0.5, 0], rot: [0, 0, 0] });
+    if (m.key === "w.add") {
+      named.set(l.scenario, s.part.trim().toLowerCase());
       continue;
     }
-    const p = parts.get(name);
-    if (!p) continue;
-    if (m.key === "t_.move") p.pos = [Number(s.x) || 0, Number(s.y) || 0, Number(s.z) || 0];
-    else if (m.key === "t_.mount") p.mount = { side: s.side, parent: s.parent };
-    else if (m.key === "t_.rot") p.rot[ax(s.axis)] = ((Number(s.deg) || 0) * Math.PI) / 180;
-    else if (m.key === "t_.radial") p.copies = { count: Number(s.count) || 1, axis: s.axis };
-    else if (m.key === "t_.mirror") p.mirror = s.axis;
+    if (m.key === "t_.shape") {
+      cur = {
+        name: named.get(l.scenario) ?? `part ${parts.length + 1}`, scenario: l.scenario, prim: s.prim.trim().toLowerCase(),
+        size: [Math.max(0.01, n(s.sx, 0.5)), Math.max(0.01, n(s.sy, 0.5)), Math.max(0.01, n(s.sz, 0.5))],
+        slot: s.slot.trim().toLowerCase(), turns: [], mirror: [],
+      };
+      parts.push(cur);
+      continue;
+    }
+    if (!cur || cur.scenario !== l.scenario) continue;
+    if (m.key === "t_.taper") cur.taper = Math.max(0, n(s.taper, 1));
+    else if (m.key === "t_.place") cur.at = [n(s.x), n(s.y), n(s.z)];
+    else if (m.key === "t_.mount") cur.mount = { side: s.side.trim().toLowerCase(), parent: s.parent.trim().toLowerCase() };
+    else if (m.key === "t_.turn") cur.turns.push([axisOf(s.axis), n(s.deg)]);
+    else if (m.key === "t_.bevel") cur.bevel = Math.max(0, n(s.bevel));
+    else if (m.key === "t_.hollow") cur.hollow = Math.max(0, n(s.wall));
+    else if (m.key === "t_.radial") cur.radial = Math.max(1, Math.min(64, Math.round(n(s.count, 1))));
+    else if (m.key === "t_.linear") cur.linear = { count: Math.max(1, Math.min(64, Math.round(n(s.count, 1)))), axis: axisOf(s.axis), step: n(s.step) };
+    else if (m.key === "t_.mirror") cur.mirror.push(axisOf(s.axis));
   }
-  // Attachments: sit the part against its parent's side.
-  for (const p of parts.values()) {
-    const parent = p.mount && parts.get(p.mount.parent);
-    if (!p.mount || !parent) continue;
-    const [px, py, pz] = parent.pos;
-    const half = (v: Part, i: number) => v.size[i] / 2;
-    const side = p.mount.side;
-    p.pos =
-      side === "top" ? [px, py + half(parent, 1) + half(p, 1), pz]
-      : side === "bottom" ? [px, Math.max(half(p, 1), py - half(parent, 1) - half(p, 1)), pz]
-      : side === "front" ? [px, py, pz + half(parent, 2) + half(p, 2)]
-      : [px + half(parent, 0) + half(p, 0), py, pz];
-  }
-  return [...parts.values()];
+  return parts;
 }
 
-function geometry(prim: string, [x, y, z]: [number, number, number]): THREE.BufferGeometry {
-  switch (prim) {
-    case "cylinder": return new THREE.CylinderGeometry(x / 2, x / 2, y, 32);
-    case "sphere": return new THREE.SphereGeometry(0.5, 32, 16).scale(x, y, z);
-    case "cone": return new THREE.ConeGeometry(x / 2, y, 32);
-    case "torus": return new THREE.TorusGeometry(x / 2, Math.max(0.03, Math.min(y, z) / 4), 16, 48).rotateX(Math.PI / 2);
-    case "capsule": return new THREE.CapsuleGeometry(Math.min(x, z) / 2, Math.max(0.01, y - Math.min(x, z)), 8, 16);
-    default: return new THREE.BoxGeometry(x, y, z);
-  }
+/** Background materials by slot. */
+export function materialsOf(ls: Line[]): Record<string, { finish: string; color: string }> {
+  const out: Record<string, { finish: string; color: string }> = {};
+  for (const l of ls) if (l.m?.key === "g.material") out[l.m.slots.slot.trim().toLowerCase()] = { finish: l.m.slots.finish.trim().toLowerCase(), color: l.m.slots.color.trim().toLowerCase() };
+  return out;
 }
 
-const LIGHTS: Record<string, [number, number, string][]> = {
-  "three-point studio": [[3, 4, "#ffffff"], [-3, 2, "#c8d4ff"], [0, 3, "#ffffff"]],
-  "soft daylight": [[2, 5, "#fff6e8"], [-2, 3, "#e8f0ff"]],
-  "warm rim": [[-3, 3, "#ffb066"], [3, 1.5, "#ffd9a8"]],
-};
+function geometry(p: Part): THREE.BufferGeometry {
+  const [x, y, z] = p.size;
+  const t = p.taper ?? 1;
+  let g: THREE.BufferGeometry;
+  switch (p.prim) {
+    case "cylinder":
+      g = new THREE.CylinderGeometry(0.5 * t, 0.5, 1, 32).scale(x, y, z);
+      break;
+    case "cone":
+      g = new THREE.ConeGeometry(0.5, 1, 32).scale(x, y, z);
+      break;
+    case "sphere":
+      if (p.hollow) {
+        // An open bowl (the top cut away), stretched so it still fills its size box.
+        g = new THREE.SphereGeometry(0.5, 32, 16, 0, Math.PI * 2, Math.PI * 0.32, Math.PI * 0.68);
+        g.computeBoundingBox();
+        const { min, max } = g.boundingBox!;
+        g.translate(0, -(min.y + max.y) / 2, 0).scale(1, 1 / (max.y - min.y), 1);
+      } else g = new THREE.SphereGeometry(0.5, 32, 16);
+      g.scale(x, y, z);
+      break;
+    case "capsule": {
+      const r = Math.min(x, z) / 2;
+      g = new THREE.CapsuleGeometry(r, Math.max(0.001, y - 2 * r), 8, 24).scale(x / (2 * r), 1, z / (2 * r));
+      break;
+    }
+    case "torus": {
+      // Ring in the x-y plane: outer diameter x (y scales it), tube thickness z.
+      const tube = Math.min(z, x / 2) / 2;
+      g = new THREE.TorusGeometry(Math.max(0.001, x / 2 - tube), tube, 16, 48).scale(1, y / x, 1);
+      break;
+    }
+    default:
+      g = p.bevel ? new RoundedBoxGeometry(x, y, z, 2, Math.min(p.bevel, x / 2, y / 2, z / 2)) : new THREE.BoxGeometry(x, y, z);
+      if (t !== 1) {
+        // Taper: scale the top face (and everything above the middle, proportionally).
+        const pos = g.getAttribute("position");
+        for (let i = 0; i < pos.count; i++) {
+          const k = 1 + (t - 1) * (pos.getY(i) / y + 0.5);
+          pos.setX(i, pos.getX(i) * k);
+          pos.setZ(i, pos.getZ(i) * k);
+        }
+        g.computeVertexNormals();
+      }
+  }
+  return g;
+}
+
+/** Hollow boxes and cylinders lose their top face (group 2 of a box, the top cap of a cylinder). */
+function openTop(p: Part, g: THREE.BufferGeometry, mat: THREE.Material): THREE.Material | THREE.Material[] {
+  if (!p.hollow || !(p.prim === "box" || p.prim === "cylinder")) return mat;
+  const hidden = new THREE.MeshBasicMaterial({ visible: false });
+  const inner = (mat as THREE.MeshPhysicalMaterial).clone();
+  inner.side = THREE.DoubleSide;
+  const top = p.prim === "box" ? 2 : 1;
+  if (p.prim === "box" && p.bevel) return inner; // RoundedBoxGeometry has no face groups
+  return g.groups.map((_, i) => (i === top ? hidden : inner));
+}
+
+function quat(turns: [string, number][]): THREE.Quaternion {
+  const q = new THREE.Quaternion();
+  for (const [axis, deg] of turns) {
+    const v = new THREE.Vector3(axis === "x" ? 1 : 0, axis === "y" ? 1 : 0, axis === "z" ? 1 : 0);
+    q.premultiply(new THREE.Quaternion().setFromAxisAngle(v, (deg * Math.PI) / 180));
+  }
+  return q;
+}
+
+/** Half extents of a part's world-axis box: |R| times half its size (the generator's rule). */
+function half(p: Part, q: THREE.Quaternion): V3 {
+  const e = new THREE.Matrix4().makeRotationFromQuaternion(q).elements;
+  const k = (p.prim === "box" || p.prim === "cylinder") && (p.taper ?? 1) > 1 ? p.taper! : 1;
+  const h = [(p.size[0] / 2) * k, p.size[1] / 2, (p.size[2] / 2) * k];
+  return [0, 1, 2].map((i) => Math.abs(e[i]) * h[0] + Math.abs(e[4 + i]) * h[1] + Math.abs(e[8 + i]) * h[2]) as V3;
+}
+
+interface Built {
+  group: THREE.Group;
+  /** Names of parts that reach outside the Background's box, or whose parent is missing. */
+  outside: Set<string>;
+  orphans: Set<string>;
+  /** The Background's box as drawn, or null when it has none. */
+  frame: THREE.Box3 | null;
+}
+
+function build(parts: Part[], mats: ReturnType<typeof materialsOf>, box: { w: number; h: number; d: number } | null): Built {
+  const root = new THREE.Group();
+  const placed = new Map<string, { at: V3; half: V3 }>();
+  const outside = new Set<string>();
+  const orphans = new Set<string>();
+  const cache = new Map<string, THREE.MeshPhysicalMaterial>();
+  const material = (slot: string) => {
+    const m = mats[slot] ?? mats.primary ?? Object.values(mats)[0];
+    const key = m ? `${m.finish} ${m.color}` : "default";
+    let mat = cache.get(key);
+    if (!mat) {
+      const f = FINISHES[m?.finish ?? ""] ?? FINISHES.satin;
+      const color = new THREE.Color(COLORS[m?.color ?? ""] ?? "#b8b2a6");
+      mat = new THREE.MeshPhysicalMaterial({ color, roughness: f.roughness, metalness: f.metalness, transmission: f.transmission ?? 0, thickness: f.transmission ? 0.3 : 0 });
+      if (f.emissive) {
+        mat.emissive = color;
+        mat.emissiveIntensity = f.emissive;
+      }
+      cache.set(key, mat);
+    }
+    return mat;
+  };
+  for (const p of parts) {
+    const q = quat(p.turns);
+    const h = half(p, q);
+    let at: V3 = p.at ?? [0, h[1], 0];
+    if (p.mount) {
+      const parent = placed.get(p.mount.parent);
+      if (!parent) orphans.add(p.name);
+      else {
+        at = [...parent.at];
+        const s = p.mount.side;
+        if (s === "top") at[1] = parent.at[1] + parent.half[1] + h[1];
+        else if (s === "bottom") at[1] = parent.at[1] - parent.half[1] - h[1];
+        else if (s === "front") at[2] = parent.at[2] + parent.half[2] + h[2];
+        else if (s === "back") at[2] = parent.at[2] - parent.half[2] - h[2];
+        else if (s === "right") at[0] = parent.at[0] + parent.half[0] + h[0];
+        else at[0] = parent.at[0] - parent.half[0] - h[0];
+      }
+    }
+    placed.set(p.name, { at, half: h });
+    const geo = geometry(p);
+    const mesh = new THREE.Mesh(geo, openTop(p, geo, material(p.slot)));
+    mesh.quaternion.copy(q);
+    mesh.position.set(...at);
+    let copies: THREE.Object3D[] = [mesh];
+    if (p.linear) {
+      const { count, axis, step } = p.linear;
+      copies = copies.flatMap((c) => Array.from({ length: count }, (_, k) => {
+        const o = k ? c.clone() : c;
+        o.position[axis as "x" | "y" | "z"] += k * step;
+        return o;
+      }));
+    }
+    if (p.radial && p.radial > 1) {
+      const count = p.radial;
+      copies = copies.flatMap((c) => Array.from({ length: count }, (_, k) => {
+        const g = new THREE.Group();
+        g.rotation.y = (k * Math.PI * 2) / count;
+        g.add(k ? c.clone() : c);
+        return g;
+      }));
+    }
+    for (const axis of p.mirror) {
+      if (axis === "y") continue;
+      copies = copies.flatMap((c) => {
+        const g = new THREE.Group();
+        g.scale[axis as "x" | "z"] = -1;
+        g.add(c.clone());
+        return [c, g];
+      });
+    }
+    const group = new THREE.Group();
+    group.name = p.name;
+    group.add(...copies);
+    root.add(group);
+  }
+  // The Background's box stands on the ground, centered on the model's footprint.
+  const all = new THREE.Box3().setFromObject(root);
+  const frame = box && !all.isEmpty()
+    ? new THREE.Box3(new THREE.Vector3((all.min.x + all.max.x) / 2 - box.w / 2, 0, (all.min.z + all.max.z) / 2 - box.d / 2), new THREE.Vector3((all.min.x + all.max.x) / 2 + box.w / 2, box.h, (all.min.z + all.max.z) / 2 + box.d / 2))
+    : null;
+  if (frame) {
+    const tol = 0.05;
+    for (const g of root.children) {
+      const b = new THREE.Box3().setFromObject(g);
+      if (b.min.x < frame.min.x - tol || b.max.x > frame.max.x + tol || b.min.z < frame.min.z - tol || b.max.z > frame.max.z + tol || b.min.y < -tol || b.max.y > frame.max.y + tol) outside.add(g.name);
+    }
+  }
+  return { group: root, outside, orphans, frame };
+}
+
+/** What the view would build from a spec, for tests: parts, and the ones it would flag. */
+export function assetReport(spec: RenderProps["spec"]) {
+  const ls = lines("asset_3d", spec);
+  const parts = partsOf(ls);
+  const size = first(ls, "g.size");
+  const box = Number(size.w) > 0 ? { w: Number(size.w), h: Number(size.h), d: Number(size.d) } : null;
+  const b = build(parts, materialsOf(ls), box);
+  const bounds = new THREE.Box3().setFromObject(b.group);
+  b.group.traverse((o) => {
+    if (o instanceof THREE.Mesh) o.geometry.dispose();
+  });
+  return {
+    parts: parts.map((p) => p.name),
+    unmatched: ls.filter((l) => !l.m).map((l) => l.step.text),
+    outside: [...b.outside],
+    orphans: [...b.orphans],
+    box,
+    bounds: { min: bounds.min.toArray(), max: bounds.max.toArray() },
+  };
+}
 
 export function AssetView({ spec, onPoint, still }: RenderProps) {
   const ls = useMemo(() => lines("asset_3d", spec), [spec]);
   const parts = useMemo(() => partsOf(ls), [ls]);
-  const bounds = first(ls, "g.bounds");
-  const palette = first(ls, "g.palette");
-  const light = first(ls, "g.light").light ?? "three-point studio";
+  const mats = useMemo(() => materialsOf(ls), [ls]);
+  const size = first(ls, "g.size");
+  const light = first(ls, "g.light").light?.trim().toLowerCase() ?? "three-point studio";
+  const box = useMemo(() => (Number(size.w) > 0 && Number(size.h) > 0 && Number(size.d) > 0 ? { w: Number(size.w), h: Number(size.h), d: Number(size.d) } : null), [size.w, size.h, size.d]);
+  const built = useMemo(() => build(parts, mats, box), [parts, mats, box]);
   const host = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -100,74 +321,54 @@ export function AssetView({ spec, onPoint, still }: RenderProps) {
     const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
     renderer.setPixelRatio(Math.min(2, devicePixelRatio));
     renderer.setSize(width, height);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
     el.appendChild(renderer.domElement);
     const scene = new THREE.Scene();
-    const w = Number(bounds.w) || 2, d = Number(bounds.d) || 2, h = Number(bounds.h) || 2;
-    const span = Math.max(w, d, h);
-    const camera = new THREE.PerspectiveCamera(35, width / height, 0.01, 100);
-    camera.position.set(span * 1.6, span * 1.2, span * 1.9);
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = env;
+    scene.environmentIntensity = 0.35;
+
+    const model = built.group.clone();
+    scene.add(model);
+    const fit = new THREE.Box3().setFromObject(model);
+    if (built.frame) fit.union(built.frame);
+    if (fit.isEmpty()) fit.set(new THREE.Vector3(-1, 0, -1), new THREE.Vector3(1, 2, 1));
+    const center = fit.getCenter(new THREE.Vector3());
+    const span = Math.max(0.5, fit.getSize(new THREE.Vector3()).length());
+    const camera = new THREE.PerspectiveCamera(35, width / height, span / 100, span * 20);
+    camera.position.set(center.x + span * 0.95, center.y + span * 0.6, center.z + span * 1.25);
     const controls = new OrbitControls(camera, renderer.domElement);
-    controls.target.set(0, h / 2, 0);
-    controls.autoRotate = true;
+    controls.target.copy(center);
+    controls.autoRotate = !still;
     controls.autoRotateSpeed = 1.4;
     controls.enableDamping = true;
 
-    scene.add(new THREE.HemisphereLight("#ffffff", "#333344", 0.9));
-    for (const [x, y, c] of LIGHTS[light] ?? LIGHTS["three-point studio"]) {
-      const dl = new THREE.DirectionalLight(c, 1.6);
-      dl.position.set(x * span, y * span, span * 2);
+    scene.add(new THREE.HemisphereLight("#ffffff", "#333344", 0.6));
+    for (const [x, y, z, c, i] of LIGHTS[light] ?? LIGHTS["three-point studio"]) {
+      const dl = new THREE.DirectionalLight(c, i);
+      dl.position.set(center.x + x * span, center.y + y * span, center.z + z * span);
       scene.add(dl);
     }
-    const grid = new THREE.GridHelper(span * 3, 12, "#555", "#333");
+    const grid = new THREE.GridHelper(span * 2, 12, "#555", "#333");
     (grid.material as THREE.Material).opacity = 0.35;
     (grid.material as THREE.Material).transparent = true;
     scene.add(grid);
-    const box = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(w, h, d)), new THREE.LineDashedMaterial({ color: "#888", dashSize: 0.08, gapSize: 0.06 }));
-    box.computeLineDistances();
-    box.position.y = h / 2;
-    scene.add(box);
-
-    const matFor = (i: number) =>
-      new THREE.MeshPhysicalMaterial({
-        color: COLORS[(i === 0 ? palette.color_a : palette.color_b) ?? ""] ?? (i === 0 ? "#d8d2c4" : "#8a8a90"),
-        ...(MATS[(i === 0 ? palette.mat_a : palette.mat_b) ?? ""] ?? MATS.matte),
-      });
-    parts.forEach((p, i) => {
-      const geo = geometry(p.prim, p.size);
-      const mat = matFor(i === 0 ? 0 : 1);
-      const one = () => {
-        const mesh = new THREE.Mesh(geo, mat);
-        mesh.rotation.set(...p.rot);
-        return mesh;
-      };
-      const group = new THREE.Group();
-      const n = p.copies?.count ?? 1;
-      for (let k = 0; k < n; k++) {
-        const a = (k / n) * Math.PI * 2;
-        const mesh = one();
-        const [x, y, z] = p.pos;
-        if (p.copies && n > 1) {
-          // Around the axis through the origin (y = vertical).
-          const r = Math.hypot(x, p.copies.axis === "y" ? z : y) || Math.max(...p.size);
-          if (p.copies.axis === "y") mesh.position.set(Math.cos(a) * r, y, Math.sin(a) * r);
-          else if (p.copies.axis === "x") mesh.position.set(x, h / 2 + Math.cos(a) * r, Math.sin(a) * r);
-          else mesh.position.set(Math.cos(a) * r, h / 2 + Math.sin(a) * r, z);
-        } else mesh.position.set(x, y, z);
-        group.add(mesh);
-        if (p.mirror) {
-          const mirror = mesh.clone();
-          const idx = p.mirror === "x" ? "x" : p.mirror === "y" ? "y" : "z";
-          mirror.position[idx] = idx === "y" ? h - mesh.position.y : -mesh.position[idx];
-          group.add(mirror);
-        }
-      }
-      scene.add(group);
-    });
+    if (built.frame) {
+      const s = built.frame.getSize(new THREE.Vector3());
+      const frame = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(s.x, s.y, s.z)), new THREE.LineDashedMaterial({ color: "#888", dashSize: span / 60, gapSize: span / 90 }));
+      frame.computeLineDistances();
+      built.frame.getCenter(frame.position);
+      scene.add(frame);
+    }
 
     const dispose = () => {
       renderer.dispose();
+      pmrem.dispose();
+      env.dispose();
+      grid.geometry.dispose();
       scene.traverse((o) => {
-        if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) o.geometry.dispose();
+        if (o instanceof THREE.LineSegments && o !== grid) o.geometry.dispose();
       });
     };
     if (still) {
@@ -196,18 +397,26 @@ export function AssetView({ spec, onPoint, still }: RenderProps) {
       dispose();
       el.removeChild(renderer.domElement);
     };
-  }, [still, spec.title, parts, bounds.w, bounds.d, bounds.h, palette.color_a, palette.color_b, palette.mat_a, palette.mat_b, light]);
+  }, [still, spec.title, built, light]);
+
+  // Meshes are shared with every clone of the group; release them with the build.
+  useEffect(() => () => built.group.traverse((o) => {
+    if (o instanceof THREE.Mesh) o.geometry.dispose();
+  }), [built]);
 
   return (
     <div className="asset">
       <div ref={host} className="asset-view" />
       {!still && <ul className="asset-parts">
         {parts.map((p) => (
-          <li key={p.name} onMouseEnter={() => onPoint?.(p.scenario)} onMouseLeave={() => onPoint?.(null)}>
+          <li key={`${p.scenario}-${p.name}`} onMouseEnter={() => onPoint?.(p.scenario)} onMouseLeave={() => onPoint?.(null)} className={built.outside.has(p.name) || built.orphans.has(p.name) ? "asset-part-warn" : undefined}>
             <b>{cap(p.name)}</b> {p.prim} {p.size.join(" x ")}
-            {p.copies && <i> x{p.copies.count} around {p.copies.axis}</i>}
-            {p.mirror && <i> mirrored on {p.mirror}</i>}
             {p.mount && <i> on the {p.mount.side} of the {p.mount.parent}</i>}
+            {p.linear && <i> x{p.linear.count} along {p.linear.axis}</i>}
+            {p.radial && <i> x{p.radial} around the center</i>}
+            {p.mirror.length > 0 && <i> mirrored on {p.mirror.join(" and ")}</i>}
+            {built.orphans.has(p.name) && <em> no part named {p.mount?.parent} before it</em>}
+            {built.outside.has(p.name) && <em> outside the bounding box</em>}
           </li>
         ))}
         {!parts.length && <li>No geometry lines yet.</li>}

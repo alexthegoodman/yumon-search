@@ -193,26 +193,35 @@ const PASSES: Record<string, (spec: Spec, brief: Brief, fixes: Fix[]) => void> =
     }
   },
   asset_3d(spec, _brief, fixes) {
-    let w = 0, d = 0, h = 0, mat = "", color = "";
+    let w = 0, d = 0, h = 0;
+    const slots = new Set<string>();
     rewrite("asset_3d", spec, (key, s) => {
-      if (key === "g.bounds") [w, d, h] = [Number(s.w), Number(s.d), Number(s.h)];
-      if (key === "g.palette") [mat, color] = [s.mat_a, s.color_a];
+      if (key === "g.size") [w, d, h] = [Number(s.w), Number(s.d), Number(s.h)];
+      if (key === "g.material") slots.add(s.slot.trim().toLowerCase());
       return false;
     });
     if (w && d && h) {
+      // A part's center belongs inside the Background's box (its copies and mirrors follow it).
       const clamp = (v: string, lo: number, hi: number) => String(Math.round(Math.min(hi, Math.max(lo, Number(v))) * 100) / 100);
       const n = rewrite("asset_3d", spec, (key, s) => {
-        if (key !== "t_.move") return false;
+        if (key !== "t_.place") return false;
         const next = { x: clamp(s.x, -w / 2, w / 2), y: clamp(s.y, 0, h), z: clamp(s.z, -d / 2, d / 2) };
         const changed = next.x !== String(Number(s.x)) || next.y !== String(Number(s.y)) || next.z !== String(Number(s.z));
         Object.assign(s, next);
         return changed;
       });
-      if (n) fixes.push({ kind: "clamp", note: `moved ${n} part${n > 1 ? "s" : ""} back inside the ${w} x ${d} x ${h} bounding box`, lines: n });
+      if (n) fixes.push({ kind: "clamp", note: `moved ${n} part${n > 1 ? "s" : ""} back inside the ${w} x ${h} x ${d} bounding box`, lines: n });
     }
-    if (mat) {
-      const n = rewrite("asset_3d", spec, (key, s) => (key === "t_.shade" && (!same(s.mat, mat) || !same(s.color, color)) ? ((s.mat = mat), (s.color = color), true) : false));
-      if (n) fixes.push({ kind: "retarget", note: `surface material set to the Background's primary (${mat} ${color})`, lines: n });
+    if (slots.size) {
+      const fallback = slots.has("primary") ? "primary" : [...slots][0];
+      const missing = new Set<string>();
+      const n = rewrite("asset_3d", spec, (key, s) => {
+        if (key !== "t_.shape" || slots.has(s.slot.trim().toLowerCase())) return false;
+        missing.add(s.slot.trim());
+        s.slot = fallback;
+        return true;
+      });
+      if (n) fixes.push({ kind: "retarget", note: `${[...missing].map((m) => `"${m}"`).join(", ")} is not a Background material; used ${fallback}`, lines: n });
     }
   },
   short_article(spec, brief, fixes) {

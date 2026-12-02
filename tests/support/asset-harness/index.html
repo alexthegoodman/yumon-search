@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>AssetView harness</title>
+    <style>
+      body { margin: 0; background: #111114; color: #ddd; font: 13px system-ui, sans-serif; }
+      .grid { display: grid; grid-template-columns: repeat(4, 300px); gap: 10px; padding: 10px; }
+      .grid.live { grid-template-columns: 640px; }
+      figure { margin: 0; }
+      figcaption { padding: 4px 2px; }
+      .asset-view img, .asset-view canvas { display: block; width: 100%; border-radius: 4px; background: radial-gradient(circle at 50% 40%, #232328, #0e0e10); }
+      .asset-parts { list-style: none; padding: 0; font: 12px monospace; }
+      .asset-parts em { color: #ff8a65; font-style: normal; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>

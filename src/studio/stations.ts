@@ -114,11 +114,12 @@ export const STATIONS: Station[] = [
   {
     id: "asset_3d", name: "3D Asset", accent: "#ff4f8b", mode: "gherkin",
     does: "Composes an object from primitives", output: "A 3D model built step by step",
-    fields: [{ key: "kind", label: "Kind", options: ["furniture", "prop", "vehicle", "instrument"] }, { key: "object", label: "Object" }],
+    // The procedural kinds plus the ones the ThreeJS-3D-GLB-Assets import adds (yumon-pet asset_3d_import.mjs KINDS).
+    fields: [{ key: "kind", label: "Kind", options: ["furniture", "prop", "vehicle", "instrument", "character", "enemy", "creature", "weapon", "item", "building", "nature", "machine"] }, { key: "object", label: "Object" }],
     example: { kind: "prop", object: "teapot" },
     opening: (b) => {
       const o = clean(b.object).toLowerCase() || "lantern post";
-      return `Feature: ${cap(o)}\n  A basic 3D ${b.kind || "prop"} composition of ${art(o)} ${o}\n\n`;
+      return `Feature: ${cap(o)}\n  A 3D ${b.kind || "prop"} model of ${art(o)} ${o}\n\n`;
     },
   },
   {
