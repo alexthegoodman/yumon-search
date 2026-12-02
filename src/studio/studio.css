@@ -82,6 +82,9 @@ a { color: inherit; }
 
 /* ---- desk ---- */
 .desk { display: grid; gap: 28px; padding: 40px 32px 80px; }
+.desk-tools { display: flex; align-items: center; justify-content: flex-end; gap: 14px; margin-bottom: -12px; font: 12px var(--mono); }
+.desk-tools button { padding: 7px 14px; border: 1px solid var(--line-2); border-radius: 3px; background: none; color: var(--paper-3); font: inherit; cursor: pointer; }
+.desk-tools button:hover { color: var(--paper); border-color: var(--paper-3); }
 .desk-empty { color: var(--paper-3); font-family: var(--serif); font-style: italic; font-size: 26px; margin: 24px 0; }
 
 .sheet { --accent: var(--hot); position: relative; border: 1px solid var(--line); border-top: 3px solid var(--accent); border-radius: 4px; background: var(--ink-2); scroll-margin-top: 72px; animation: rise 0.5s cubic-bezier(0.2, 0.7, 0, 1) both; }

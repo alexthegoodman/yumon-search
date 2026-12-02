@@ -70,6 +70,10 @@ export function StudioApp() {
       return all.filter((s) => !drop.has(s.key));
     });
   }, []);
+  // Runs still streaming just patch keys that are gone; a kit build stops at its next sheet.
+  const clearDesk = () => {
+    if (window.confirm(`Clear all ${sheets.length} sheets from the desk? This cannot be undone.`)) setSheets([]);
+  };
 
   /** A new station sheet at the top; runs at once when `run` is set. */
   const openStation = useCallback(
@@ -183,6 +187,14 @@ export function StudioApp() {
 
       <main className="desk">
         {!top.length && <p className="desk-empty">The desk is empty. Everything you make lands here, newest first.</p>}
+        {top.length > 0 && (
+          <div className="desk-tools">
+            <span className="muted">
+              {top.length} {top.length === 1 ? "sheet" : "sheets"} on the desk
+            </span>
+            <button onClick={clearDesk}>Clear desk</button>
+          </div>
+        )}
         {top.map((s) =>
           s.kind === "kit" ? (
             <div id={s.key} key={s.key}>
