@@ -6,7 +6,7 @@ import { serialize } from "../gherkin.ts";
 import { buildGame } from "../vendor/gherkin-game/emit.ts";
 import type { RenderProps } from "./util.ts";
 
-export function GamePlay({ spec }: RenderProps) {
+export function GamePlay({ spec, still }: RenderProps) {
   const built = useMemo(() => {
     try {
       return { game: buildGame(serialize(spec)), error: null };
@@ -16,6 +16,16 @@ export function GamePlay({ spec }: RenderProps) {
   }, [spec]);
   if (!built.game) return <p className="empty">The compiler stopped: {built.error}</p>;
   const g = built.game;
+  if (still)
+    return (
+      <div className="game game-still">
+        <b>{g.title}</b>
+        <span>
+          {g.rules} rule{g.rules === 1 ? "" : "s"}
+          {g.unmatched.length > 0 && ` · ${g.unmatched.length} unused`}
+        </span>
+      </div>
+    );
   return (
     <div className="game">
       <iframe title={`${g.title} (playable)`} sandbox="allow-scripts" srcDoc={g.html} />

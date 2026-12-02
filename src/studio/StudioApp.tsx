@@ -1,10 +1,12 @@
 // Yumon Studio: twelve small fine-tunes on one desk. One command bar with three equal ways in
-// (route a request, open a station, build a launch kit); every run becomes a sheet.
+// (route a request, open a station, build a launch kit), plus a 4x4 grid of sampled concepts for any
+// Gherkin station; every run becomes a sheet.
 import { useCallback, useEffect, useRef, useState } from "react";
-import { type StudioInfo, studioInfo } from "./client.ts";
+import { runStream, type StudioInfo, studioInfo } from "./client.ts";
+import { freshCells, GridSheet, newSeed } from "./Concepts.tsx";
 import { guessKit, KIT_STATIONS, kitBriefs } from "./kit.ts";
 import type { Brief } from "./repair.ts";
-import { briefFromTopic, KitSheet, runSheet, type KitSheetData, type SheetData, StationSheet, type StationSheetData } from "./Sheets.tsx";
+import { briefFromTopic, type GridCell, type GridSheetData, KitSheet, runSheet, type KitSheetData, type RunState, type SheetData, StationSheet, type StationSheetData } from "./Sheets.tsx";
 import { STATION, STATIONS, type StationId } from "./stations.ts";
 import "./studio.css";
 
@@ -16,7 +18,12 @@ function load(): SheetData[] {
   try {
     const raw = JSON.parse(localStorage.getItem(STORE) ?? "[]") as SheetData[];
     // A run that was streaming when the page closed did not finish.
-    return raw.map((s) => (s.kind === "station" && s.run.status === "running" ? { ...s, run: { status: "idle", live: "" } } : s));
+    const idle: RunState = { status: "idle", live: "" };
+    return raw.map((s) =>
+      s.kind === "station" && s.run.status === "running" ? { ...s, run: idle }
+      : s.kind === "grid" ? { ...s, cells: s.cells.map((c) => (c.run.status === "running" ? { ...c, run: idle } : c)) }
+      : s,
+    );
   } catch {
     return [];
   }
@@ -28,7 +35,11 @@ export function StudioApp() {
   const [info, setInfo] = useState<StudioInfo | null>(null);
   const [infoErr, setInfoErr] = useState<string | null>(null);
   const [building, setBuilding] = useState<string | null>(null);
+  const [drawing, setDrawing] = useState<string | null>(null);
+  const [conceptMode, setConceptMode] = useState(false);
   const sheetsRef = useRef(sheets);
+  /** The grid being drawn and how to stop it. */
+  const drawAbort = useRef<{ key: string; abort: AbortController } | null>(null);
 
   useEffect(() => {
     sheetsRef.current = sheets;
@@ -63,7 +74,15 @@ export function StudioApp() {
   const update = useCallback((k: string, patch: Partial<StationSheetData> | ((s: StationSheetData) => Partial<StationSheetData>)) => {
     setSheets((all) => all.map((s) => (s.key === k && s.kind === "station" ? { ...s, ...(typeof patch === "function" ? patch(s) : patch) } : s)));
   }, []);
+  const setGrid = useCallback((k: string, patch: Partial<GridSheetData> | ((g: GridSheetData) => Partial<GridSheetData>)) => {
+    setSheets((all) => all.map((s) => (s.key === k && s.kind === "grid" ? { ...s, ...(typeof patch === "function" ? patch(s) : patch) } : s)));
+  }, []);
+  const setCell = useCallback(
+    (k: string, i: number, patch: (c: GridCell) => Partial<GridCell>) => setGrid(k, (g) => ({ cells: g.cells.map((c, j) => (j === i ? { ...c, ...patch(c) } : c)) })),
+    [setGrid],
+  );
   const remove = useCallback((k: string) => {
+    if (drawAbort.current?.key === k) drawAbort.current.abort.abort();
     setSheets((all) => {
       const kit = all.find((s) => s.key === k && s.kind === "kit") as KitSheetData | undefined;
       const drop = new Set([k, ...(kit?.children ?? [])]);
@@ -86,9 +105,62 @@ export function StudioApp() {
     [update],
   );
 
+  const scrollTo = (k: string) => requestAnimationFrame(() => document.getElementById(k)?.scrollIntoView({ behavior: "smooth", block: "start" }));
+
+  const openGrid = useCallback((station: StationId, brief: Brief) => {
+    const grid: GridSheetData = { kind: "grid", key: key(), station, brief: { ...brief }, temperature: 0.8, cells: freshCells() };
+    setSheets((all) => [grid, ...all]);
+    scrollTo(grid.key);
+  }, []);
+
+  /** Draws the grid's cells (all, or `only`) one at a time, each with a fresh seed. */
+  const drawGrid = async (k: string, only?: number[]) => {
+    const grid = sheetsRef.current.find((s) => s.key === k && s.kind === "grid") as GridSheetData | undefined;
+    if (!grid || drawing) return;
+    const station = STATION[grid.station];
+    const text = station.opening!(grid.brief);
+    const which = only ?? grid.cells.map((_, i) => i);
+    const seeds = which.map(() => newSeed());
+    setGrid(k, (g) => ({ cells: g.cells.map((c, i) => { const n = which.indexOf(i); return n < 0 ? c : { seed: seeds[n], run: { status: "idle", live: "" } }; }) }));
+    setDrawing(k);
+    const abort = new AbortController();
+    drawAbort.current = { key: k, abort };
+    for (let n = 0; n < which.length && !abort.signal.aborted; n++) {
+      const i = which[n];
+      setCell(k, i, () => ({ run: { status: "running", live: "" } }));
+      try {
+        const result = await runStream({ specialist: grid.station, text, temperature: grid.temperature, seed: seeds[n] }, (live) => setCell(k, i, (c) => ({ run: { ...c.run, live } })), abort.signal);
+        setCell(k, i, () => ({ run: { status: "done", live: result.text, result } }));
+      } catch (e: any) {
+        setCell(k, i, (c) => (abort.signal.aborted ? { run: { status: "idle", live: "" } } : { run: { ...c.run, status: "error", error: e?.message ?? String(e) } }));
+      }
+    }
+    drawAbort.current = null;
+    setDrawing(null);
+  };
+
+  /** A finished concept as its own station sheet, right above the grid. */
+  const openConcept = (k: string, i: number) => {
+    const grid = sheetsRef.current.find((s) => s.key === k && s.kind === "grid") as GridSheetData | undefined;
+    const cell = grid?.cells[i];
+    if (!grid || cell?.run.status !== "done") return;
+    const sheet: StationSheetData = { kind: "station", key: key(), station: grid.station, brief: { ...grid.brief }, run: cell.run, edited: null };
+    setSheets((all) => {
+      const at = all.findIndex((s) => s.key === k);
+      return [...all.slice(0, at), sheet, ...all.slice(at)];
+    });
+    scrollTo(sheet.key);
+  };
+
   const text = command.trim();
   const route = () => text && openStation("router", { text }, true);
-  const station = (id: StationId) => openStation(id, text ? briefFromTopic(id, text) : { ...STATION[id].example });
+  const station = (id: StationId) => {
+    const brief = text ? briefFromTopic(id, text) : { ...STATION[id].example };
+    if (!conceptMode) return openStation(id, brief);
+    if (STATION[id].mode !== "gherkin") return;
+    setConceptMode(false);
+    openGrid(id, brief);
+  };
   const newKit = () => {
     const pitch = text || "An app that connects busy dog owners with trusted local walkers";
     const kit: KitSheetData = { kind: "kit", key: key(), brief: guessKit(pitch), include: KIT_STATIONS.filter((s) => s.on).map((s) => s.id), children: [] };
@@ -114,7 +186,7 @@ export function StudioApp() {
   };
 
   const loaded = info?.specialists.filter((s) => s.status === "ready").length ?? 0;
-  const top = sheets.filter((s) => s.kind === "kit" || !s.kit);
+  const top = sheets.filter((s) => s.kind !== "station" || !s.kit);
 
   return (
     <div className="studio">
@@ -150,7 +222,7 @@ export function StudioApp() {
         </div>
       </section> */}
 
-      <section className="command">
+      <section className="command" data-concepts={conceptMode}>
         <input
           value={command}
           onChange={(e) => setCommand(e.target.value)}
@@ -167,13 +239,17 @@ export function StudioApp() {
             <b>Launch kit</b>
             <small>one pitch, every station</small>
           </button>
-          <span className="or">or pick a station</span>
+          <button onClick={() => setConceptMode((m) => !m)} aria-pressed={conceptMode} className="concept-toggle">
+            <b>16 concepts</b>
+            <small>{conceptMode ? "now pick a station below" : "a 4x4 grid from one station"}</small>
+          </button>
+          <span className="or">{conceptMode ? "pick a station for 16 concepts" : "or pick a station"}</span>
         </div>
         <div className="stations">
           {STATIONS.map((s, i) => {
             const st = info?.specialists.find((x) => x.id === s.id);
             return (
-              <button key={s.id} className="station" style={{ "--accent": s.accent } as React.CSSProperties} onClick={() => station(s.id)} data-station={s.id}>
+              <button key={s.id} className="station" style={{ "--accent": s.accent } as React.CSSProperties} onClick={() => station(s.id)} data-station={s.id} disabled={conceptMode && s.mode !== "gherkin"}>
                 <span className="station-num">{String(i + 1).padStart(2, "0")}</span>
                 <span className="station-name">{s.name}</span>
                 <span className="station-does">{s.does}</span>
@@ -203,15 +279,19 @@ export function StudioApp() {
                   const child = sheets.find((x) => x.key === c);
                   return child && child.kind === "station" ? (
                     <div id={child.key} key={child.key}>
-                      <StationSheet sheet={child} update={update} remove={remove} openStation={openStation} />
+                      <StationSheet sheet={child} update={update} remove={remove} openStation={openStation} openGrid={openGrid} />
                     </div>
                   ) : null;
                 })}
               </KitSheet>
             </div>
+          ) : s.kind === "grid" ? (
+            <div id={s.key} key={s.key}>
+              <GridSheet grid={s} setGrid={(patch) => setGrid(s.key, patch)} run={(only) => drawGrid(s.key, only)} stop={() => drawAbort.current?.abort.abort()} running={drawing === s.key} blocked={drawing !== null && drawing !== s.key} remove={() => remove(s.key)} open={(i) => openConcept(s.key, i)} />
+            </div>
           ) : (
             <div id={s.key} key={s.key}>
-              <StationSheet sheet={s} update={update} remove={remove} openStation={openStation} />
+              <StationSheet sheet={s} update={update} remove={remove} openStation={openStation} openGrid={openGrid} />
             </div>
           ),
         )}

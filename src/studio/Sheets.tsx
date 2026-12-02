@@ -41,14 +41,29 @@ export interface KitSheetData {
   children: string[];
 }
 
-export type SheetData = StationSheetData | KitSheetData;
+export interface GridCell {
+  seed: number;
+  run: RunState;
+}
+
+/** Sixteen sampled takes of one station from one brief, shown 4x4. */
+export interface GridSheetData {
+  kind: "grid";
+  key: string;
+  station: StationId;
+  brief: Brief;
+  temperature: number;
+  cells: GridCell[];
+}
+
+export type SheetData = StationSheetData | KitSheetData | GridSheetData;
 
 // Three.js, Konva and the game runtime load only when a sheet needs them.
 const AssetView = lazy(() => import("./render/AssetView.tsx").then((m) => ({ default: m.AssetView })));
 const MotionPlayer = lazy(() => import("./render/MotionPlayer.tsx").then((m) => ({ default: m.MotionPlayer })));
 const GamePlay = lazy(() => import("./render/GamePlay.tsx").then((m) => ({ default: m.GamePlay })));
 
-const RENDER: Partial<Record<StationId, (p: RenderProps) => ReactNode>> = {
+export const RENDER: Partial<Record<StationId, (p: RenderProps) => ReactNode>> = {
   idea: IdeaCard,
   ml_arch: ArchStack,
   game_logic: GamePlay,
@@ -70,7 +85,7 @@ export function inputFor(station: Station, brief: Brief) {
 
 // ---- brief form -------------------------------------------------------------------------------
 
-function BriefForm({ station, brief, onChange, onRun, onAgain, busy, ran, extra }: { station: Station; brief: Brief; onChange: (b: Brief) => void; onRun: () => void; onAgain: () => void; busy: boolean; ran: boolean; extra?: ReactNode }) {
+export function BriefForm({ station, brief, onChange, onRun, onAgain, busy, ran, extra, go, more }: { station: Station; brief: Brief; onChange: (b: Brief) => void; onRun: () => void; onAgain?: () => void; busy: boolean; ran: boolean; extra?: ReactNode; go?: string; more?: ReactNode }) {
   return (
     <form
       className="brief"
@@ -98,13 +113,14 @@ function BriefForm({ station, brief, onChange, onRun, onAgain, busy, ran, extra 
       {extra}
       <div className="brief-go">
         <button type="submit" className="go" disabled={busy}>
-          {busy ? "Writing" : ran ? "Draft again" : "Draft"}
+          {go ?? (busy ? "Writing" : ran ? "Draft again" : "Draft")}
         </button>
-        {ran && station.mode === "gherkin" && (
+        {ran && onAgain && station.mode === "gherkin" && (
           <button type="button" disabled={busy} onClick={onAgain} title="Sample a different draft (temperature 0.8)">
             Another take
           </button>
         )}
+        {more}
       </div>
     </form>
   );
@@ -167,6 +183,8 @@ interface SheetProps {
   update: (key: string, patch: Partial<StationSheetData> | ((s: StationSheetData) => Partial<StationSheetData>)) => void;
   remove: (key: string) => void;
   openStation: (id: StationId, brief: Brief) => void;
+  /** Gherkin stations: open a 4x4 concept grid with this sheet's brief. */
+  openGrid?: (id: StationId, brief: Brief) => void;
 }
 
 export async function runSheet(sheet: StationSheetData, update: SheetProps["update"], opts: { temperature?: number; seed?: number } = {}) {
@@ -181,7 +199,7 @@ export async function runSheet(sheet: StationSheetData, update: SheetProps["upda
   }
 }
 
-export function StationSheet({ sheet, update, remove, openStation }: SheetProps) {
+export function StationSheet({ sheet, update, remove, openStation, openGrid }: SheetProps) {
   const station = STATION[sheet.station];
   const busy = sheet.run.status === "running";
   return (
@@ -206,6 +224,14 @@ export function StationSheet({ sheet, update, remove, openStation }: SheetProps)
         busy={busy}
         ran={sheet.run.status !== "idle"}
         extra={station.mode === "text" && station.id !== "router" ? <FromSearch onPick={(text) => update(sheet.key, { brief: { ...sheet.brief, text } })} /> : undefined}
+        more={
+          openGrid &&
+          station.mode === "gherkin" && (
+            <button type="button" onClick={() => openGrid(station.id, sheet.brief)} title="Sixteen sampled drafts of this brief, side by side">
+              16 concepts
+            </button>
+          )
+        }
       />
       {sheet.run.status === "error" && <p className="err">Yumon could not run: {sheet.run.error}</p>}
       {station.mode === "gherkin" ? <GherkinBody sheet={sheet} update={update} /> : sheet.run.status !== "idle" && <TextBody sheet={sheet} openStation={openStation} />}

@@ -207,6 +207,49 @@ try {
     await page.waitForTimeout(1000);
     await kit.screenshot({ path: path.join(SHOTS, "studio-kit.png") });
   });
+
+  await scenario("Sixteen concepts of one station", async () => {
+    await page.getByLabel("Command").fill("");
+    await page.getByRole("button", { name: /16 concepts/ }).click();
+    assert.ok(await tile("Router").isDisabled(), "text stations are off in concept mode");
+    await tile("3D Asset").click();
+    const grid = page.locator("section.grid-sheet").first();
+    await until("grid sheet", async () => (await grid.count()) === 1, 5000);
+    assert.equal(await grid.locator(".concept").count(), 16);
+    const before = runs.length;
+    await grid.getByRole("button", { name: "Draw 16" }).click();
+    await until("sixteen concepts drawn", async () => {
+      const st = await grid.locator(".concept").evaluateAll((els) => els.map((e) => e.dataset.status));
+      if (st.includes("error")) throw new Error("a concept failed: " + (await grid.locator('.concept[data-status="error"] pre').first().textContent()));
+      assert.ok(st.filter((x) => x === "running").length <= 1, "one at a time");
+      return st.every((x) => x === "done");
+    }, 600_000);
+    const sent = runs.slice(before);
+    assert.equal(sent.length, 16);
+    assert.ok(sent.every((r) => r.specialist === "asset_3d" && r.text === sent[0].text && r.temperature === 0.8), "same opening, sampled");
+    assert.equal(new Set(sent.map((r) => r.seed)).size, 16, "a seed per cell");
+    assert.equal(await grid.locator(".concept-zoom .asset-view img").count(), 16);
+    assert.equal(await grid.locator("canvas").count(), 0, "no live WebGL context left");
+    const titles = await grid.locator(".concept-title").allTextContents();
+    console.log(`    titles: ${titles.join(" | ")} (${await grid.locator(".sheet-status").textContent()})`);
+    await grid.screenshot({ path: path.join(SHOTS, "studio-concepts.png") });
+
+    const n = runs.length;
+    await grid.locator(".concept").nth(4).hover();
+    await grid.locator(".concept").nth(4).getByRole("button", { name: "again" }).click();
+    await until("cell 5 redrawn", async () => runs.length === n + 1 && (await grid.locator(".concept").nth(4).getAttribute("data-status")) === "done", 90_000);
+    assert.ok(!sent.some((r) => r.seed === runs.at(-1).seed), "new seed");
+
+    const n2 = runs.length;
+    const title3 = (await grid.locator(".concept-title").nth(2).textContent()).trim();
+    await grid.getByRole("button", { name: "Open Concept 3" }).click();
+    const opened = page.locator('section.sheet:not(.grid-sheet)[data-station="asset_3d"]').first();
+    await until("concept opened", async () => (await opened.getAttribute("data-status")) === "done", 5000);
+    assert.equal((await opened.locator(".g-feature").textContent()).replace(/^Feature:\s*/, "").trim().toLowerCase(), title3.toLowerCase());
+    assert.equal(await opened.locator(".asset-view canvas").count(), 1);
+    assert.ok(await page.evaluate(() => { const a = document.querySelector("section.sheet:not(.grid-sheet)[data-station='asset_3d']"); const g = document.querySelector("section.grid-sheet"); return !!(a.compareDocumentPosition(g) & Node.DOCUMENT_POSITION_FOLLOWING); }), "above the grid");
+    assert.equal(runs.length, n2, "no run requested");
+  });
 } finally {
   await browser?.close();
   await world.close();

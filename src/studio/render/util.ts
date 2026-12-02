@@ -28,4 +28,6 @@ export interface RenderProps {
   spec: import("../gherkin.ts").Spec;
   /** Highlight a scenario's lines in the spec pane. */
   onPoint?: (scenario: number | null) => void;
+  /** Thumbnail mode (concept grid): one still frame, no controls, no live WebGL context or game loop. */
+  still?: boolean;
 }

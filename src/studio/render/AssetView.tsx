@@ -85,7 +85,7 @@ const LIGHTS: Record<string, [number, number, string][]> = {
   "warm rim": [[-3, 3, "#ffb066"], [3, 1.5, "#ffd9a8"]],
 };
 
-export function AssetView({ spec, onPoint }: RenderProps) {
+export function AssetView({ spec, onPoint, still }: RenderProps) {
   const ls = useMemo(() => lines("asset_3d", spec), [spec]);
   const parts = useMemo(() => partsOf(ls), [ls]);
   const bounds = first(ls, "g.bounds");
@@ -164,6 +164,25 @@ export function AssetView({ spec, onPoint }: RenderProps) {
       scene.add(group);
     });
 
+    const dispose = () => {
+      renderer.dispose();
+      scene.traverse((o) => {
+        if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) o.geometry.dispose();
+      });
+    };
+    if (still) {
+      // One frame copied to an <img>, then the context is released: sixteen of these fit in a grid.
+      controls.update();
+      renderer.render(scene, camera);
+      const img = document.createElement("img");
+      img.src = renderer.domElement.toDataURL("image/png");
+      img.alt = `${spec.title}: ${parts.length} parts`;
+      controls.dispose();
+      dispose();
+      el.replaceChild(img, renderer.domElement);
+      return () => img.remove();
+    }
+
     let raf = 0;
     const loop = () => {
       controls.update();
@@ -174,18 +193,15 @@ export function AssetView({ spec, onPoint }: RenderProps) {
     return () => {
       cancelAnimationFrame(raf);
       controls.dispose();
-      renderer.dispose();
-      scene.traverse((o) => {
-        if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) o.geometry.dispose();
-      });
+      dispose();
       el.removeChild(renderer.domElement);
     };
-  }, [parts, bounds.w, bounds.d, bounds.h, palette.color_a, palette.color_b, palette.mat_a, palette.mat_b, light]);
+  }, [still, spec.title, parts, bounds.w, bounds.d, bounds.h, palette.color_a, palette.color_b, palette.mat_a, palette.mat_b, light]);
 
   return (
     <div className="asset">
       <div ref={host} className="asset-view" />
-      <ul className="asset-parts">
+      {!still && <ul className="asset-parts">
         {parts.map((p) => (
           <li key={p.name} onMouseEnter={() => onPoint?.(p.scenario)} onMouseLeave={() => onPoint?.(null)}>
             <b>{cap(p.name)}</b> {p.prim} {p.size.join(" x ")}
@@ -195,7 +211,7 @@ export function AssetView({ spec, onPoint }: RenderProps) {
           </li>
         ))}
         {!parts.length && <li>No geometry lines yet.</li>}
-      </ul>
+      </ul>}
     </div>
   );
 }

@@ -52,7 +52,7 @@ function anchor(pos: string | undefined): [number, number] {
 
 const ease = (x: number) => 1 - Math.pow(1 - Math.min(1, Math.max(0, x)), 3);
 
-export function MotionPlayer({ spec, onPoint }: RenderProps) {
+export function MotionPlayer({ spec, onPoint, still }: RenderProps) {
   const ls = useMemo(() => lines("motion_video", spec), [spec]);
   const canvas = first(ls, "g.canvas");
   const dur = Number(first(ls, "g.duration").dur) || 15;
@@ -63,8 +63,9 @@ export function MotionPlayer({ spec, onPoint }: RenderProps) {
   const [w, h] = (canvas.aspect ?? "16:9").split(":").map(Number);
   const host = useRef<HTMLDivElement>(null);
   const stageRef = useRef<{ stage: Konva.Stage; draw: (t: number) => void } | null>(null);
-  const [t, setT] = useState(0);
-  const [playing, setPlaying] = useState(true);
+  // A still shows the frame just after the cards are in.
+  const [t, setT] = useState(() => (still ? Math.min(dur, (cues.find((c) => c.kind === "enter")?.t ?? 0) + 1.2) : 0));
+  const [playing, setPlaying] = useState(!still);
   const layerA = layer.layer_a ?? "headline text";
   const layerB = layer.layer_b ?? "logo badge";
 
@@ -135,7 +136,7 @@ export function MotionPlayer({ spec, onPoint }: RenderProps) {
       L.batchDraw();
     };
     stageRef.current = { stage, draw };
-    draw(0);
+    draw(still ? t : 0);
     return () => {
       stage.destroy();
       stageRef.current = null;
@@ -164,7 +165,7 @@ export function MotionPlayer({ spec, onPoint }: RenderProps) {
   return (
     <div className="motion">
       <div ref={host} className="motion-stage" />
-      <div className="motion-bar">
+      {!still && <><div className="motion-bar">
         <button onClick={() => setPlaying((p) => !p)}>{playing ? "Pause" : "Play"}</button>
         <div className="motion-track">
           <input type="range" min={0} max={dur} step={0.01} value={t} onChange={(e) => (setPlaying(false), setT(Number(e.target.value)))} aria-label="Playhead" />
@@ -178,7 +179,7 @@ export function MotionPlayer({ spec, onPoint }: RenderProps) {
       </div>
       <p className="motion-meta">
         {canvas.aspect ?? "16:9"} · {cues.length} cues · {font}
-      </p>
+      </p></>}
     </div>
   );
 }

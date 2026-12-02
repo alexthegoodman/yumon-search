@@ -62,3 +62,15 @@ Feature: Yumon Studio
     When I keep only Idea and Game Logic and build it
     Then two sheets finish inside the kit and the game plays in a sandboxed frame
     And a screenshot of the kit is saved
+
+  Scenario: Sixteen concepts of one station
+    When I press "16 concepts"
+    Then text stations cannot be picked
+    When I pick 3D Asset and press "Draw 16"
+    Then sixteen runs go out one at a time, same opening, sampled, each with its own seed
+    And all sixteen cells show a still render and no live WebGL canvas is left on the grid
+    And a screenshot of the grid is saved
+    When I draw cell 5 again
+    Then exactly one more run goes out, with a new seed
+    When I open concept 3
+    Then a 3D Asset sheet with that draft appears above the grid, without calling Yumon
