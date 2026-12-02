@@ -127,7 +127,7 @@ export function StudioApp() {
         </span>
       </header>
 
-      <section className="hero">
+      {/* <section className="hero">
         <h1>
           <span className="h-line">Twelve small minds,</span>
           <span className="h-line h-serif">one desk.</span>
@@ -144,7 +144,7 @@ export function StudioApp() {
             ))}
           </div>
         </div>
-      </section>
+      </section> */}
 
       <section className="command">
         <input
