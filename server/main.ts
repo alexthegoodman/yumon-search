@@ -9,6 +9,7 @@ import { openDb } from "./db.ts";
 import { Bus } from "./events.ts";
 import { Crawler } from "./crawler.ts";
 import * as Q from "./queries.ts";
+import { StudioService, parseRun } from "./studio/service.ts";
 import { YumonService, parseChat } from "./yumon/service.ts";
 
 const PORT = Number(process.env.PORT ?? 8787);
@@ -22,6 +23,7 @@ await crawler.init();
 bus.log("info", `database: ${db.driver}`);
 const yumon = new YumonService((level, msg) => bus.log(level, msg));
 if (process.env.YUMON !== "off") void yumon.load();
+const studio = new StudioService((level, msg) => bus.log(level, msg));
 
 type Handler = (req: http.IncomingMessage, url: URL, body: any) => Promise<unknown>;
 const routes: [string, RegExp, Handler][] = [];
@@ -81,13 +83,19 @@ route("POST", "/api/seeds/reload", async () => {
 route("GET", "/api/yumon", async () => yumon.info());
 route("POST", "/api/yumon/chat", async (_r, _u, body) => yumon.chat(parseChat(body)));
 
-/** POST /api/yumon/chat/stream: SSE `text` {text} as the reply grows, then `done` (the reply) or `error`. */
-async function chatStream(req: http.IncomingMessage, res: http.ServerResponse) {
+route("GET", "/api/studio", async () => studio.info());
+route("POST", "/api/studio/run", async (_r, _u, body) => studio.run(parseRun(body)));
+
+/**
+ * POST /api/yumon/chat/stream and /api/studio/run/stream: SSE `text` {text} as the output grows,
+ * then `done` (the result) or `error`.
+ */
+async function stream<T>(req: http.IncomingMessage, res: http.ServerResponse, parse: (body: any) => T, run: (input: T, onText: (text: string) => void, signal: AbortSignal) => Promise<unknown>) {
   let raw = "";
   for await (const chunk of req) raw += chunk;
-  let chat;
+  let input: T;
   try {
-    chat = parseChat(raw ? JSON.parse(raw) : undefined);
+    input = parse(raw ? JSON.parse(raw) : undefined);
   } catch (err: any) {
     res.writeHead(400, { "content-type": "application/json" });
     return res.end(JSON.stringify({ error: err?.message ?? String(err) }));
@@ -100,7 +108,7 @@ data: ${JSON.stringify(data)}
 
 `);
   try {
-    send("done", await yumon.chat(chat, (text) => send("text", { text }), closed.signal));
+    send("done", await run(input, (text) => send("text", { text }), closed.signal));
   } catch (err: any) {
     send("error", { error: err?.message ?? String(err), status: err?.status ?? 500 });
   }
@@ -154,7 +162,8 @@ async function serveStatic(pathname: string, res: http.ServerResponse) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "localhost"}`);
   if (url.pathname === "/api/events") return sse(req, res);
-  if (url.pathname === "/api/yumon/chat/stream" && req.method === "POST") return chatStream(req, res);
+  if (url.pathname === "/api/yumon/chat/stream" && req.method === "POST") return stream(req, res, parseChat, (c, on, sig) => yumon.chat(c, on, sig));
+  if (url.pathname === "/api/studio/run/stream" && req.method === "POST") return stream(req, res, parseRun, (r, on, sig) => studio.run(r, on, sig));
   for (const [method, re, h] of routes) {
     const m = re.exec(url.pathname);
     if (!m || method !== req.method) continue;
@@ -175,8 +184,10 @@ const server = http.createServer(async (req, res) => {
     }
     return;
   }
-  // Search page at /, crawler monitor at /monitor (its tabs are hash routes).
+  // Search page at /, crawler monitor at /monitor (its tabs are hash routes), Studio at /studio.
   if (req.method === "GET" && url.pathname.replace(/\/$/, "") === "/monitor" && (await serveStatic("/monitor.html", res))) return;
+  if (req.method === "GET" && url.pathname.replace(/\/$/, "") === "/studio" && (await serveStatic("/studio.html", res))) return;
+  if (req.method === "GET" && url.pathname.replace(/\/$/, "") === "/studio" && (await serveStatic("/studio.html", res))) return;
   if (req.method === "GET" && !url.pathname.startsWith("/api/") && ((await serveStatic(url.pathname, res)) || (await serveStatic("/", res)))) return;
   res.writeHead(404, { "content-type": "application/json" });
   res.end(JSON.stringify({ error: "not found" }));

@@ -32,7 +32,7 @@ console.log("Feature: Yumon chat on the server");
 await scenario("int8 logits on Dawn stay close to the Burn f32 export", async () => {
   const hf = await import("hyperfield");
   const { loadYumon } = await import("../server/yumon/runtime.ts");
-  const l = await loadYumon(MODEL_DIR, "webgpu");
+  const l = await loadYumon(MODEL_DIR);
   let maxErr = 0;
   let agree = 0;
   let positions = 0;

@@ -5,7 +5,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as hf from "hyperfield";
-import { type Memory, type Yumon, type YumonConfig, TURN_STOPS, chatPromptIds, cleanReply, fromStateDict, generate, weightBytes } from "./model.ts";
+import { type Memory, type Yumon, type YumonConfig, TURN_STOPS, chatPromptIds, cleanReply, fromStateDict, generate, rawPromptIds, weightBytes } from "./model.ts";
 
 export const WEIGHTS = "model-int8.safetensors";
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -42,17 +42,27 @@ async function dawnDevice(): Promise<{ device: GPUDevice; adapter: string }> {
   return { device, adapter: [i.vendor, i.architecture, i.description].filter(Boolean).join(" / ") || "unknown" };
 }
 
-export async function loadYumon(dir = MODEL_DIR, backend: BackendName = (process.env.YUMON_BACKEND as BackendName) ?? "webgpu"): Promise<Loaded> {
-  if (backend !== "webgpu" && backend !== "cpu") throw new Error(`YUMON_BACKEND must be webgpu or cpu, not ${backend}`);
-  const t0 = performance.now();
-  let adapter = "cpu";
-  if (backend === "webgpu") {
+let backendReady: Promise<{ backend: BackendName; adapter: string }> | null = null;
+
+/** Starts Hyperfield once per process; every model after the first shares the device. */
+export function initBackend(backend: BackendName = (process.env.YUMON_BACKEND as BackendName) ?? "webgpu") {
+  backendReady ??= (async () => {
+    if (backend !== "webgpu" && backend !== "cpu") throw new Error(`YUMON_BACKEND must be webgpu or cpu, not ${backend}`);
+    if (backend === "cpu") {
+      await hf.init({ backend: "cpu" });
+      return { backend, adapter: "cpu" };
+    }
     const dawn = await dawnDevice();
-    adapter = dawn.adapter;
     await hf.init({ backend: "webgpu", device: dawn.device });
-  } else {
-    await hf.init({ backend: "cpu" });
-  }
+    return { backend, adapter: dawn.adapter };
+  })();
+  backendReady.catch(() => (backendReady = null));
+  return backendReady;
+}
+
+export async function loadYumon(dir = MODEL_DIR): Promise<Loaded> {
+  const t0 = performance.now();
+  const { backend, adapter } = await initBackend();
   const read = (f: string) =>
     fs.readFile(path.join(dir, f)).catch((e) => {
       throw new Error(`${path.join(dir, f)}: ${e.code ?? e.message} (run npm run link:yumon)`);
@@ -127,4 +137,58 @@ export async function reply(yumon: Yumon, prompt: string, memories: Memory[], on
   const msPerToken = (span[span.length - 1] - span[0]) / Math.max(1, span.length - 1);
   const prefillMs = stepTimes.length ? stepTimes[0] * 1000 : at.length > 1 ? at[1] - at[0] : 0;
   return { text: cleanReply(raw), message: chat.message, tokens, msPerToken, prefillMs, memories: chat.memories, stopped };
+}
+
+export interface Continuation {
+  /** The continuation only (the prompt is not repeated). */
+  text: string;
+  tokens: number;
+  promptTokens: number;
+  /** "eos" = the model ended it; "length" = maxTokens; "context" = the context is full; "stopped" = the client left. */
+  ended: "eos" | "length" | "context" | "stopped";
+  msPerToken: number;
+  prefillMs: number;
+}
+
+/**
+ * Plain continuation for checkpoints trained on whole texts ([BOS] text [EOS]: the Studio
+ * specialists). Greedy unless told otherwise; runs until EOS, maxTokens or the context is full.
+ */
+export async function continueText(yumon: Yumon, text: string, onText: (text: string) => void, opts: ReplyOptions = {}): Promise<Continuation> {
+  const { temperature = 0, topK = 10, maxTokens = 480, seed, signal } = opts;
+  const ids = rawPromptIds(yumon.tokenizer, text);
+  const context = yumon.config.max_seq_len;
+  if (ids.length >= context - 8) throw Object.assign(new Error(`prompt is ${ids.length} tokens, the context is ${context}`), { status: 400 });
+  let raw = "";
+  let tokens = 0;
+  let stopped = false;
+  let stepTimes: number[] = [];
+  const at: number[] = [performance.now()];
+  try {
+    const out = await generate(yumon, ids, {
+      maxTokens,
+      temperature,
+      topK,
+      rng: new hf.Rng((seed ?? Date.now()) >>> 0),
+      kvCache: true,
+      onToken: (got, t) => {
+        at.push(performance.now());
+        raw = t;
+        tokens = got.length;
+        onText(t);
+        if (signal?.aborted) throw new Stopped();
+      },
+    });
+    raw = out.text;
+    tokens = out.ids.length;
+    stepTimes = out.stepTimes;
+  } catch (e) {
+    if (!(e instanceof Stopped)) throw e;
+    stopped = true;
+  }
+  const span = at.length > 2 ? at.slice(1) : at;
+  const msPerToken = (span[span.length - 1] - span[0]) / Math.max(1, span.length - 1);
+  const prefillMs = stepTimes.length ? stepTimes[0] * 1000 : at.length > 1 ? at[1] - at[0] : 0;
+  const ended = stopped ? "stopped" : ids.length + tokens >= context ? "context" : tokens >= maxTokens ? "length" : "eos";
+  return { text: raw, tokens, promptTokens: ids.length, ended, msPerToken, prefillMs };
 }

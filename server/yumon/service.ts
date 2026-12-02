@@ -1,7 +1,8 @@
 // One Yumon for the whole server. Loads in the background when the server starts (YUMON=off skips
-// it); chat turns run one at a time in arrival order, since they share the GPU and the model.
+// it); chat turns run one at a time in arrival order on the shared GPU queue (queue.ts).
 import path from "node:path";
 import type { Memory } from "./model.ts";
+import { gpu } from "./queue.ts";
 import { type Loaded, type Reply, type ReplyOptions, MODEL_DIR, WEIGHTS, loadYumon, reply } from "./runtime.ts";
 
 export type YumonStatus = "off" | "loading" | "ready" | "error";
@@ -50,8 +51,6 @@ export class YumonService {
   error: string | null = null;
   private loaded: Loaded | null = null;
   private loading: Promise<void> | null = null;
-  private tail: Promise<unknown> = Promise.resolve();
-  private waiting = 0;
   private served = 0;
   private log: (level: "info" | "error", msg: string) => void;
 
@@ -89,7 +88,7 @@ export class YumonService {
       deviceBytes: l?.deviceBytes ?? null,
       loadMs: l ? Math.round(l.loadMs) : null,
       context: l?.yumon.config.max_seq_len ?? null,
-      waiting: this.waiting,
+      waiting: gpu.waiting,
       served: this.served,
     };
   }
@@ -102,15 +101,10 @@ export class YumonService {
     }
     const { yumon } = this.loaded;
     const opts: ReplyOptions = { temperature: req.temperature, topK: req.topK, maxTokens: req.maxTokens, seed: req.seed, signal };
-    this.waiting++;
-    const run = this.tail.then(async () => {
-      this.waiting--;
-      if (signal?.aborted) throw Object.assign(new Error("request closed before its turn"), { status: 499 });
+    return gpu.run(async () => {
       const out = await reply(yumon, req.message, req.memories ?? [], onText, opts);
       this.served++;
       return out;
-    });
-    this.tail = run.catch(() => {});
-    return run;
+    }, signal);
   }
 }
