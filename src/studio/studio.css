@@ -295,7 +295,7 @@ table.api { width: 100%; border-collapse: collapse; font-size: 13px; }
 .grid-sheet h3 em { font-family: var(--serif); font-weight: 400; color: var(--accent); }
 .concepts { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-left: 1px solid var(--line); }
 .concept { display: grid; grid-template-rows: 1fr auto; min-width: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
-.concept-view, .concept-live { height: 230px; margin: 0; overflow: hidden; }
+.concept-view, .concept-live { height: 360px; margin: 0; overflow: hidden; }
 .concept-view { display: block; width: 100%; padding: 0; border: 0; background: none; text-align: left; cursor: zoom-in; position: relative; }
 .concept-view::after { content: ''; position: absolute; inset: 0; box-shadow: inset 0 -40px 30px -20px var(--ink-2); pointer-events: none; }
 .concept-view:hover, .concept-view:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
