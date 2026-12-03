@@ -8,7 +8,7 @@ import { STATION, STATIONS } from "./stations.ts";
 export const GRID_SIZE = 16;
 export const VARIETY: { label: string; temperature: number }[] = [
   { label: "tight", temperature: 0.6 },
-  { label: "moderate", temperature: 0.7 },
+  { label: "moderate", temperature: 0.75 },
   { label: "varied", temperature: 0.9 },
   { label: "creative", temperature: 1.0 },
   { label: "confused", temperature: 1.2 }
