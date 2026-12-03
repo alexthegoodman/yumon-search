@@ -88,7 +88,7 @@ export class StudioService {
     const dir = path.join(MODELS, `${SPECIALISTS[id].model}-int8`);
     slot.promise = Promise.all([loadYumon(dir), readGrammar(dir)]).then(
       ([l, g]) => {
-        slot.grammar = g ? compileGrammar(g.templates) : null;
+        slot.grammar = g ? compileGrammar(g.templates, g.slots) : null;
         slot.status = "ready";
         slot.loaded = l;
         this.log("info", `studio: ${id} (${SPECIALISTS[id].model}) on ${l.backend}, loaded in ${(l.loadMs / 1000).toFixed(1)} s`);

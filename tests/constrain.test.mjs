@@ -16,7 +16,7 @@ import { SPECIALISTS } from "../server/studio/specialists.ts";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MODELS = path.join(ROOT, "models");
 const CACHE = path.join(ROOT, "..", "yumon-pet", "training-cache");
-const DATASET = { idea: "gherkin-idea", ml_arch: "gherkin-ml-arch", game_logic: "gherkin-game", crud_api: "gherkin-crud-api", ui_logic: "gherkin-ui-logic", short_article: "gherkin-article", motion_video: "gherkin-motion", asset_3d: "gherkin-3d-v3" };
+const DATASET = { idea: "gherkin-idea", ml_arch: "gherkin-ml-arch", game_logic: "gherkin-game", crud_api: "gherkin-crud-api", ui_logic: "gherkin-ui-logic", short_article: "gherkin-article", motion_video: "gherkin-motion", asset_3d: "gherkin-3d-v3-threejs" };
 const SAMPLES = 300;
 
 const results = [];
@@ -34,7 +34,8 @@ async function scenario(name, fn) {
 const load = (id) => {
   const dir = path.join(MODELS, `${SPECIALISTS[id].model}-int8`);
   const tok = hf.text.Tokenizer.fromJSON(fs.readFileSync(path.join(dir, "tokenizer.json"), "utf8"));
-  const grammar = compileGrammar(JSON.parse(fs.readFileSync(path.join(dir, "grammar.json"), "utf8")).templates);
+  const json = JSON.parse(fs.readFileSync(path.join(dir, "grammar.json"), "utf8"));
+  const grammar = compileGrammar(json.templates, json.slots);
   return { tok, grammar, texts: tokenTextTable(tok, 8192) };
 };
 
@@ -98,25 +99,53 @@ await scenario("Off-grammar continuations are refused", () => {
   assert.ok(constraint(grammar, opening + "    given whatever the user typed").allows(" and more\n"), "an off-grammar prompt line runs free to its end");
 });
 
-await scenario("Repeated part names are numbered and references name a real part", () => {
+await scenario("A part name cannot repeat, and names heading for an earlier one are pushed down", () => {
   const { grammar } = load("asset_3d");
   const opening = "feature: fox companion\n  a 3d creature model of a fox companion\n\n  background:\n    given the asset is 100 wide, 53 tall and 100 deep\n    and the primary material is matte walnut\n\n";
   const first = opening + "  scenario: add the main horn\n    when the main horn is added\n    then create a box of size 4 by 60 by 2 in primary\n    and place it 1 back, 2 up\n\n";
   const again = constraint(grammar, first + "  scenario: add the main horn");
   assert.ok(!again.allows("\n"), "a repeated title cannot end as written");
-  assert.equal(again.amend("\n"), " 1\n", "it gets the next number");
-  assert.equal(constraint(grammar, first + "  scenario: add the tail").amend("\n"), null, "a new name is left alone");
-  const second = first + "  scenario: add the main horn 1\n";
-  assert.ok(!constraint(grammar, second).allows("    when the main horn is added\n"), "when must name this scenario's part");
-  assert.ok(constraint(grammar, second).allows("    when the main horn 1 is added\n"));
-  assert.ok(!constraint(grammar, second + "    when the main horn").allows(" is"), "the number is forced mid-line");
-  const body = second + "    when the main horn 1 is added\n    then create a box of size 3 by 60 by 2 in primary\n";
+  assert.ok(again.allows(" tip\n"), "it can still become a new name");
+  assert.ok(constraint(grammar, first + "  scenario: add the tail").allows("\n"), "a new name ends freely");
+  const pen = constraint(grammar, first + "  scenario: add the").penalty();
+  assert.ok(pen, "a penalty while the name is written");
+  assert.equal(pen(" main"), 4, "on course for an earlier name");
+  assert.equal(pen(" tail"), 0, "a new name");
+  assert.equal(constraint(grammar, first + "  scenario: add the main").penalty()(" body"), 0, "turned off course");
+  assert.equal(constraint(grammar, first + "  scenario: add the main horn").penalty()(" tip"), 0, "an extension is a new name");
+  assert.equal(constraint(grammar, first + "  scenario: add").penalty()(" the"), 0, "the literal before the slot");
+  assert.equal(constraint(grammar, first).penalty(), null, "nothing outside a title");
+  assert.equal(constraint(grammar, opening + "  scenario: add the").penalty(), null, "nothing before the first part");
+  assert.equal(constraint(grammar, first + "  scenario: add the", { novelty: 0 }).penalty(), null, "novelty 0 turns it off");
+  const body = first + "  scenario: add the main horn tip\n    when the main horn tip is added\n    then create a box of size 3 by 60 by 2 in primary\n";
+  assert.ok(!constraint(grammar, body).allows("    when the main horn is added\n"), "when must name this scenario's part");
   assert.ok(constraint(grammar, body).allows("    and set it on the bottom of the main horn\n"), "an earlier part");
   assert.ok(constraint(grammar, body).allows("    and set it on the top of the main horn, 1 back\n"), "an earlier part, with an offset");
-  assert.ok(!constraint(grammar, body).allows("    and set it on the bottom of the main horn 1\n"), "not itself");
+  assert.ok(!constraint(grammar, body).allows("    and set it on the bottom of the main horn tip\n"), "not itself");
   assert.ok(!constraint(grammar, body).allows("    and set it on the top of the zz"), "an unknown part, refused mid-name");
-  const third = constraint(grammar, body + "    and set it on the bottom of the main horn\n\n  scenario: add the main horn");
-  assert.equal(third.amend("\n"), " 2\n", "numbers keep counting");
+});
+
+await scenario("Slots hold what they held in training, so a line has to end", () => {
+  const { grammar } = load("asset_3d");
+  const body = "feature: go kart\n  a 3d vehicle model of a go kart\n\n  background:\n    given the asset is 100 wide, 53 tall and 100 deep\n    and the primary material is matte walnut\n\n  scenario: add the deck\n    when the deck is added\n    then create a box of size 100 by 4 by 60 in primary\n    and place it 10 up\n\n  scenario: add the seat\n    when the seat is added\n    then create a box of size 40 by 4 by 40 in primary\n";
+  const c = () => constraint(grammar, body);
+  assert.ok(c().allows("    and set it on the top of the deck\n"), "a trained side");
+  assert.ok(!c().allows("    and set it on the top of therow"), "the side runs on past its value");
+  assert.ok(!c().allows("    and set it on the topside"), "a side that is not one of the six");
+  assert.ok(c().allows("    and mirror it across x\n"), "a trained axis");
+  assert.ok(!c().allows("    and mirror it across zen"), "an axis that is not x or z");
+  assert.ok(!c().allows("    and place it 7 left, 1 up and 3 front"), "an offset list that keeps going");
+  assert.ok(!c().allows("    then create a blob"), "a primitive that was never trained");
+  assert.ok(!c().allows("    then create a box of size 100 by 4 by 60 in mauve"), "a material slot that was never trained");
+  const title = constraint(grammar, body + "\n  scenario: add the right side");
+  assert.ok(title.allows(" rear wheel\n"), "a name of four words");
+  assert.ok(!title.allows(" rear wheel arch"), "a name longer than any trained one");
+  assert.ok(!title.allows(", 2 right"), "a name in characters no trained name used");
+  assert.ok(!c().allows("    and set it on the top of the  "), "a double space mid-line");
+  assert.ok(!c().allows("    and set it on the top of the \t"), "a tab mid-line");
+  // A grammar.json without slots (written before them) leaves slots free, as before.
+  const json = JSON.parse(fs.readFileSync(path.join(MODELS, `${SPECIALISTS.asset_3d.model}-int8`, "grammar.json"), "utf8"));
+  assert.ok(constraint(compileGrammar(json.templates), body).allows("    and mirror it across zen\n"), "no slot table, no slot limits");
 });
 
 await scenario("Checking every candidate in the vocabulary stays cheap", () => {

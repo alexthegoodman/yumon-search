@@ -796,9 +796,10 @@ export interface GenerateOptions {
   stop?: string[];
   /**
    * Only sample tokens this allows (server/yumon/constrain.ts). Candidates are taken in logit
-   * order until topK allowed ones are found (1 when greedy); EOS only where it may end.
+   * order until topK allowed ones are found (1 when greedy); EOS only where it may end. A step
+   * with a penalty takes it off each candidate's logit first.
    */
-  constraint?: { allows(text: string): boolean; canEnd(): boolean; push(text: string): void; amend?(text: string): string | null };
+  constraint?: { allows(text: string): boolean; canEnd(): boolean; push(text: string): void; penalty?(): ((text: string) => number) | null };
 }
 
 export interface Generation {
@@ -832,40 +833,25 @@ export async function generate({ model, tokenizer }: Yumon, prompt: number[], op
   const stepTimes: number[] = [];
   const decode = () => decodeText(tokenizer, out);
   const cache = new hf.nn.KVCache();
-  // Tokens of an amended candidate still to write, one per step (constraint.amend).
-  const forced: number[] = [];
   try {
     for (let step = 0; step < maxTokens && ids.length < model.cfg.max_seq_len; step++) {
       const t0 = performance.now();
       const feed = kvCache ? ids.slice(cache.length) : ids;
       const logits = await hf.scope(async () => hf.noGrad(() => model.logitsFor(feed, { lastOnly: true, cache: kvCache ? cache : undefined })).data());
       let next: number;
-      if (forced.length) next = forced.shift()!;
-      else if (constraint) {
+      if (constraint) {
+        const penalty = constraint.penalty?.();
+        if (penalty) for (let id = EOS + 1; id < logits.length; id++) if (texts[id]) logits[id] -= penalty(texts[id]);
         const order = Array.from(logits.keys()).sort((a, b) => logits[b] - logits[a]);
         const want = temperature <= 0 ? 1 : topK;
         const allowed: number[] = [];
-        const amended = new Map<number, number[]>();
         for (const id of order) {
           if (id === EOS ? constraint.canEnd() : id > EOS && texts[id] !== "" && constraint.allows(texts[id])) allowed.push(id);
-          else if (id > EOS && constraint.amend) {
-            const text = constraint.amend(texts[id]);
-            const rewritten = text === null ? [] : tokenizer.encode(text, { addSpecialTokens: false });
-            if (rewritten.length && rewritten.map((i) => texts[i]).join("") === text) {
-              allowed.push(id);
-              amended.set(id, rewritten);
-            }
-          }
           if (allowed.length >= want) break;
         }
         next = allowed.length === 0 ? EOS : temperature <= 0 ? allowed[0] : sampleFrom(logits, allowed, temperature, rng);
-        if (allowed[0] !== order[0] || amended.has(allowed[0])) overridden++;
-        const rewritten = amended.get(next);
-        if (rewritten) {
-          constraint.push(rewritten.map((i) => texts[i]).join(""));
-          next = rewritten[0];
-          forced.push(...rewritten.slice(1));
-        } else if (next !== EOS) constraint.push(texts[next]);
+        if (allowed[0] !== order[0]) overridden++;
+        if (next !== EOS) constraint.push(texts[next]);
       } else next = temperature <= 0 ? argmax(logits) : sampleTopK(logits, temperature, topK, rng);
       stepTimes.push((performance.now() - t0) / 1000);
       if (next === PAD || next === EOS) break;

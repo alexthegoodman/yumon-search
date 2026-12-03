@@ -15,7 +15,16 @@ export interface Grammar {
   /** Template key -> text with {slot}s. Keys ending in ~1 are the singular form used when {n} is 1. */
   templates: Record<string, string>;
   singular?: [string, string][];
+  /**
+   * What each template's slots held in the training data (yumon-pet grammar.mjs slotTable):
+   * { values } = the slot was closed (lowercase, by use), { words, chars } = free, at most this
+   * many words, only these characters.
+   * Absent in grammars written before it; constrained decoding then leaves slots free.
+   */
+  slots?: SlotTable;
 }
+
+export type SlotTable = Record<string, Record<string, { values: string[] } | { words: number; chars?: string }>>;
 
 /** Reads <dir>/grammar.json; null when the model has none (the io specialists). */
 export async function readGrammar(dir: string): Promise<Grammar | null> {
@@ -29,5 +38,5 @@ export async function readGrammar(dir: string): Promise<Grammar | null> {
   const g = JSON.parse(raw);
   if (g?.format !== GRAMMAR_FORMAT) throw new Error(`${dir}/grammar.json: format ${g?.format}, expected ${GRAMMAR_FORMAT}`);
   if (!g.templates || typeof g.templates !== "object") throw new Error(`${dir}/grammar.json: no templates`);
-  return { format: g.format, generator: g.generator, sha256: g.sha256, templates: g.templates, singular: g.singular };
+  return { format: g.format, generator: g.generator, sha256: g.sha256, templates: g.templates, singular: g.singular, slots: g.slots };
 }
