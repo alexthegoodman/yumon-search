@@ -281,6 +281,19 @@ function GherkinBody({ sheet, update }: { sheet: StationSheetData; update: Sheet
     update(sheet.key, { edited: serialize(next) });
   };
 
+  // Complete: Yumon continues the Edit text as written (title, background, a scenario...).
+  const [completing, setCompleting] = useState(false);
+  const complete = async () => {
+    const prefix = shown.text.replace(/\s+$/, "") + "\n";
+    setCompleting(true);
+    try {
+      await runStream({ specialist: station.id, text: prefix }, (t) => update(sheet.key, { edited: prefix + t }));
+    } catch (e: any) {
+      update(sheet.key, (s) => ({ run: { ...s.run, error: e?.message ?? String(e) } }));
+    }
+    setCompleting(false);
+  };
+
   const Render = RENDER[station.id];
   const hasSpec = shown.spec.background.length > 0 || shown.spec.scenarios.length > 0;
   return (
@@ -302,10 +315,13 @@ function GherkinBody({ sheet, update }: { sheet: StationSheetData; update: Sheet
         point={point}
         rerolling={rerolling}
         onReroll={reroll}
-        busy={live || rerolling !== null || sheet.run.status === "idle"}
+        busy={live || rerolling !== null || completing || sheet.run.status === "idle"}
+        onComplete={complete}
+        completing={completing}
+        canComplete={!live && rerolling === null && !completing}
       />
       <div className="render">
-        {sheet.run.status === "idle" ? (
+        {sheet.run.status === "idle" && sheet.edited === null ? (
           <p className="empty">
             {station.output}. Press Draft: Yumon continues the opening shown under <b>Raw Yumon</b>.
           </p>

@@ -1,6 +1,6 @@
 // The left half of a Gherkin sheet: the spec Yumon wrote, three ways.
 // - Read: the repaired spec, each line marked on/off the station's grammar, reroll per scenario
-// - Edit: plain text; edits render at once and the model is not called
+// - Edit: plain text; edits render at once, Complete Gherkin has Yumon continue from the text
 // - Raw: exactly what Yumon saw (dim) and wrote, before any correction
 import type { Spec } from "./gherkin.ts";
 import { stepLine } from "./gherkin.ts";
@@ -27,6 +27,10 @@ interface Props {
   rerolling: number | null;
   onReroll: (scenario: number) => void;
   busy: boolean;
+  /** Edit tab: Yumon continues the text as written. */
+  onComplete: () => void;
+  completing: boolean;
+  canComplete: boolean;
 }
 
 export function SpecPane(p: Props) {
@@ -88,8 +92,11 @@ export function SpecPane(p: Props) {
 
       {p.view === "edit" && (
         <div className="spec-edit">
-          <textarea value={p.text} spellCheck={false} onChange={(e) => p.onEdit(e.target.value)} aria-label="Spec text" />
-          {p.edited && (
+          <textarea value={p.text} spellCheck={false} readOnly={p.completing} onChange={(e) => p.onEdit(e.target.value)} aria-label="Spec text" />
+          <button className="link" disabled={!p.canComplete} onClick={p.onComplete} title="Yumon writes the rest of the spec after your text (title, background, first scenario...)">
+            {p.completing ? "Completing" : "Complete Gherkin"}
+          </button>
+          {p.edited && !p.completing && (
             <button className="link" onClick={p.onResetEdit}>
               Discard my edits
             </button>
