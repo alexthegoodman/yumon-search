@@ -98,6 +98,27 @@ await scenario("Off-grammar continuations are refused", () => {
   assert.ok(constraint(grammar, opening + "    given whatever the user typed").allows(" and more\n"), "an off-grammar prompt line runs free to its end");
 });
 
+await scenario("Repeated part names are numbered and references name a real part", () => {
+  const { grammar } = load("asset_3d");
+  const opening = "feature: fox companion\n  a 3d creature model of a fox companion\n\n  background:\n    given the asset is 100 wide, 53 tall and 100 deep\n    and the primary material is matte walnut\n\n";
+  const first = opening + "  scenario: add the main horn\n    when the main horn is added\n    then create a box of size 4 by 60 by 2 in primary\n    and place it 1 back, 2 up\n\n";
+  const again = constraint(grammar, first + "  scenario: add the main horn");
+  assert.ok(!again.allows("\n"), "a repeated title cannot end as written");
+  assert.equal(again.amend("\n"), " 1\n", "it gets the next number");
+  assert.equal(constraint(grammar, first + "  scenario: add the tail").amend("\n"), null, "a new name is left alone");
+  const second = first + "  scenario: add the main horn 1\n";
+  assert.ok(!constraint(grammar, second).allows("    when the main horn is added\n"), "when must name this scenario's part");
+  assert.ok(constraint(grammar, second).allows("    when the main horn 1 is added\n"));
+  assert.ok(!constraint(grammar, second + "    when the main horn").allows(" is"), "the number is forced mid-line");
+  const body = second + "    when the main horn 1 is added\n    then create a box of size 3 by 60 by 2 in primary\n";
+  assert.ok(constraint(grammar, body).allows("    and set it on the bottom of the main horn\n"), "an earlier part");
+  assert.ok(constraint(grammar, body).allows("    and set it on the top of the main horn, 1 back\n"), "an earlier part, with an offset");
+  assert.ok(!constraint(grammar, body).allows("    and set it on the bottom of the main horn 1\n"), "not itself");
+  assert.ok(!constraint(grammar, body).allows("    and set it on the top of the zz"), "an unknown part, refused mid-name");
+  const third = constraint(grammar, body + "    and set it on the bottom of the main horn\n\n  scenario: add the main horn");
+  assert.equal(third.amend("\n"), " 2\n", "numbers keep counting");
+});
+
 await scenario("Checking every candidate in the vocabulary stays cheap", () => {
   const { grammar, texts } = load("ui_logic");
   const opening = "feature: note editor\n  as a user\n  i want to keep notes together\n  so that i can find them later\n\n  background:\n    given i am logged in as a user\n\n  scenario: create a note\n    given i am on the new note page\n";
