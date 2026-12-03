@@ -203,10 +203,20 @@ const PASSES: Record<string, (spec: Spec, brief: Brief, fixes: Fix[]) => void> =
     if (w && d && h) {
       // A part's center belongs inside the Background's box (its copies and mirrors follow it).
       const clamp = (v: string, lo: number, hi: number) => String(Math.round(Math.min(hi, Math.max(lo, Number(v))) * 100) / 100);
+      const half: Record<string, number> = { right: w / 2, left: w / 2, front: d / 2, back: d / 2 };
       const n = rewrite("asset_3d", spec, (key, s) => {
-        if (key !== "t_.place") return false;
-        const next = { x: clamp(s.x, -w / 2, w / 2), y: clamp(s.y, 0, h), z: clamp(s.z, -d / 2, d / 2) };
-        const changed = next.x !== String(Number(s.x)) || next.y !== String(Number(s.y)) || next.z !== String(Number(s.z));
+        if (!/^t_\.place\d?$/.test(key)) return false;
+        let next: Record<string, string>;
+        if (s.x !== undefined) next = { x: clamp(s.x, -w / 2, w / 2), y: clamp(s.y, 0, h), z: clamp(s.z, -d / 2, d / 2) };
+        else {
+          // v3: "place it 12 left, 3 front, 0 up" - offsets by their direction word, the base height in 0..h.
+          next = { y: clamp(s.y, 0, h) };
+          for (const k of ["a", "b"]) {
+            const lim = half[(s[`${k}dir`] ?? "").trim().toLowerCase()];
+            if (s[k] !== undefined && lim !== undefined) next[k] = clamp(s[k], 0, lim);
+          }
+        }
+        const changed = Object.entries(next).some(([k, v]) => v !== String(Number(s[k])));
         Object.assign(s, next);
         return changed;
       });

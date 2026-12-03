@@ -1,6 +1,7 @@
 // Drives tests/studio.feature with the system Chrome (playwright-core, channel "chrome").
 // Needs a fresh `npm run build` (the server serves dist/) and models/ (npm run link:studio).
 // Usage: npm run build && node tests/studio.test.mjs   (SCREENSHOT_DIR defaults to test-output/)
+//   STUDIO_ONLY=<regex>  runs only the scenarios whose name matches (e.g. "3D asset|Sixteen")
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -17,7 +18,9 @@ await fs.access(path.join(ROOT, "dist", "studio.html")).catch(() => {
 
 const results = [];
 let page;
+const ONLY = process.env.STUDIO_ONLY ? new RegExp(process.env.STUDIO_ONLY, "i") : null;
 async function scenario(name, fn) {
+  if (ONLY && !ONLY.test(name)) return;
   const start = performance.now();
   try {
     await fn();

@@ -1,10 +1,14 @@
-// asset_3d (grammar v2, yumon-pet scripts/gherkin/asset_3d_ir.mjs): one part per scenario. A part
-// is a primitive with its local size (x = width, y = height, z = depth before rotation), a material
-// slot from the Background, and a center: "place it at x, y, z" or "set it on the <side> of the
-// <parent>" (centered on that face, touching it). Turns rotate it about its own center around world
-// axes, in order. Repeats copy it (along an axis, or around the vertical axis through the origin),
-// then mirrors reflect all copies through x = 0 / z = 0. The dashed box is the Background's size,
-// and any part reaching outside it is flagged in the list.
+// asset_3d (grammar v3, yumon-pet scripts/gherkin/asset_3d_ir.mjs; most v2 lines still read, not
+// v2's "turn it d degrees around x"): one part
+// per scenario. A part is a primitive with its local size (x = width, y = height, z = depth before
+// rotation), a material slot from the Background, and a position: "place it 12 left, 3 front, 0 up"
+// (center offsets, then the height of its lowest point; zero offsets left out) or "set it on the
+// <side> of the <parent>, 4 right and 2 up" (centered on that face, touching it, then offset).
+// Offsets are a number and a word: right/left = x, up/down = y, front/back = z. Turns rotate it about
+// its own center, in order: tilt forward = +x, turn right = +y, lean left = +z. Repeats copy it (along an axis, or around the vertical axis through the
+// origin), then mirrors reflect all copies through x = 0 / z = 0. v3 lengths are whole units
+// (hundredths of the largest side); v2 used world units. The renderer does not care which. The
+// dashed box is the Background's size, and any part reaching outside it is flagged in the list.
 import { useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
@@ -49,8 +53,13 @@ export interface Part {
   size: V3;
   slot: string;
   taper?: number;
+  /** v2: the center. */
   at?: V3;
+  /** v3 "place it": center x/z and the height of its lowest point. */
+  place?: { x: number; z: number; base: number };
   mount?: { side: string; parent: string };
+  /** v3: offset from the mounted center. */
+  offset?: V3;
   turns: [string, number][];
   bevel?: number;
   hollow?: number;
@@ -62,6 +71,19 @@ export interface Part {
 const n = (s: string | undefined, d = 0) => (Number.isFinite(Number(s)) ? Number(s) : d);
 const AXES = ["x", "y", "z"];
 const axisOf = (a: string | undefined) => (AXES.includes((a ?? "").trim().toLowerCase()) ? (a as string).trim().toLowerCase() : "y");
+/** v3 direction words -> [axis index, sign]. */
+const DIR: Record<string, [number, number]> = { right: [0, 1], left: [0, -1], up: [1, 1], down: [1, -1], front: [2, 1], back: [2, -1] };
+/** v3 rotation keys -> [axis, slot, word that means +deg]. */
+const TURN: Record<string, [string, string, string]> = { "t_.tilt": ["x", "tilt", "forward"], "t_.spin": ["y", "spin", "right"], "t_.lean": ["z", "lean", "left"] };
+/** The a/adir, b/bdir, c/cdir offset pairs of a v3 line as a vector (unknown words are dropped). */
+function offsetOf(s: Record<string, string>): V3 {
+  const v: V3 = [0, 0, 0];
+  for (const k of ["a", "b", "c"]) {
+    const d = DIR[(s[`${k}dir`] ?? "").trim().toLowerCase()];
+    if (d && s[k] !== undefined) v[d[0]] += d[1] * Math.abs(n(s[k]));
+  }
+  return v;
+}
 
 /** The spec as parts, in scenario order. Pure, so the list beside the view is exactly what was built. */
 export function partsOf(ls: Line[]): Part[] {
@@ -86,14 +108,27 @@ export function partsOf(ls: Line[]): Part[] {
       continue;
     }
     if (!cur || cur.scenario !== l.scenario) continue;
-    if (m.key === "t_.taper") cur.taper = Math.max(0, n(s.taper, 1));
-    else if (m.key === "t_.place") cur.at = [n(s.x), n(s.y), n(s.z)];
-    else if (m.key === "t_.mount") cur.mount = { side: s.side.trim().toLowerCase(), parent: s.parent.trim().toLowerCase() };
-    else if (m.key === "t_.turn") cur.turns.push([axisOf(s.axis), n(s.deg)]);
+    if (m.key === "t_.taper") cur.taper = s.pct !== undefined ? Math.max(0, n(s.pct, 100)) / 100 : Math.max(0, n(s.taper, 1));
+    else if (m.key === "t_.place" && s.x !== undefined) cur.at = [n(s.x), n(s.y), n(s.z)];
+    else if (/^t_\.place\d?$/.test(m.key)) {
+      const o = offsetOf(s);
+      cur.place = { x: o[0], z: o[2], base: Math.max(0, n(s.y)) };
+    } else if (/^t_\.mount\d?$/.test(m.key)) {
+      cur.mount = { side: s.side.trim().toLowerCase(), parent: s.parent.trim().toLowerCase() };
+      const o = offsetOf(s);
+      if (o.some((v) => v)) cur.offset = o;
+    } else if (TURN[m.key]) {
+      const [axis, slot, pos] = TURN[m.key];
+      cur.turns.push([axis, (s[slot] ?? "").trim().toLowerCase() === pos ? Math.abs(n(s.deg)) : -Math.abs(n(s.deg))]);
+    }
     else if (m.key === "t_.bevel") cur.bevel = Math.max(0, n(s.bevel));
     else if (m.key === "t_.hollow") cur.hollow = Math.max(0, n(s.wall));
     else if (m.key === "t_.radial") cur.radial = Math.max(1, Math.min(64, Math.round(n(s.count, 1))));
-    else if (m.key === "t_.linear") cur.linear = { count: Math.max(1, Math.min(64, Math.round(n(s.count, 1)))), axis: axisOf(s.axis), step: n(s.step) };
+    else if (m.key === "t_.linear") {
+      const count = Math.max(1, Math.min(64, Math.round(n(s.count, 1))));
+      const d = DIR[(s.dir ?? "").trim().toLowerCase()];
+      cur.linear = d ? { count, axis: AXES[d[0]], step: d[1] * Math.abs(n(s.step)) } : { count, axis: axisOf(s.axis), step: n(s.step) };
+    }
     else if (m.key === "t_.mirror") cur.mirror.push(axisOf(s.axis));
   }
   return parts;
@@ -216,7 +251,7 @@ function build(parts: Part[], mats: ReturnType<typeof materialsOf>, box: { w: nu
   for (const p of parts) {
     const q = quat(p.turns);
     const h = half(p, q);
-    let at: V3 = p.at ?? [0, h[1], 0];
+    let at: V3 = p.place ? [p.place.x, p.place.base + h[1], p.place.z] : p.at ?? [0, h[1], 0];
     if (p.mount) {
       const parent = placed.get(p.mount.parent);
       if (!parent) orphans.add(p.name);
@@ -229,6 +264,7 @@ function build(parts: Part[], mats: ReturnType<typeof materialsOf>, box: { w: nu
         else if (s === "back") at[2] = parent.at[2] - parent.half[2] - h[2];
         else if (s === "right") at[0] = parent.at[0] + parent.half[0] + h[0];
         else at[0] = parent.at[0] - parent.half[0] - h[0];
+        if (p.offset) at = at.map((v, i) => v + p.offset![i]) as V3;
       }
     }
     placed.set(p.name, { at, half: h });
@@ -274,7 +310,8 @@ function build(parts: Part[], mats: ReturnType<typeof materialsOf>, box: { w: nu
     ? new THREE.Box3(new THREE.Vector3((all.min.x + all.max.x) / 2 - box.w / 2, 0, (all.min.z + all.max.z) / 2 - box.d / 2), new THREE.Vector3((all.min.x + all.max.x) / 2 + box.w / 2, box.h, (all.min.z + all.max.z) / 2 + box.d / 2))
     : null;
   if (frame) {
-    const tol = 0.05;
+    // 1% of the largest side (v2 world units ~0.05, v3's whole units ~1: its sizes are rounded).
+    const tol = Math.max(0.05, 0.01 * Math.max(box!.w, box!.h, box!.d));
     for (const g of root.children) {
       const b = new THREE.Box3().setFromObject(g);
       if (b.min.x < frame.min.x - tol || b.max.x > frame.max.x + tol || b.min.z < frame.min.z - tol || b.max.z > frame.max.z + tol || b.min.y < -tol || b.max.y > frame.max.y + tol) outside.add(g.name);

@@ -2,7 +2,7 @@
 // with no server and no model. Builds tests/support/asset-harness with Vite, serves it, and runs it
 // in the system Chrome (SwiftShader WebGL, like tests/studio.test.mjs).
 // Usage: node tests/asset-view.test.mjs
-//   ASSET_DATA=<dataset dir with units.jsonl + grammar.json>  (default ../yumon-pet/training-cache/gherkin-3d)
+//   ASSET_DATA=<dataset dir with units.jsonl + grammar.json>  (default ../yumon-pet/training-cache/gherkin-3d-v3)
 //   ASSET_SAMPLES=300  SCREENSHOT_DIR=test-output
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -14,7 +14,7 @@ import react from "@vitejs/plugin-react";
 import { chromium } from "playwright-core";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const DATA = path.resolve(ROOT, process.env.ASSET_DATA ?? "../yumon-pet/training-cache/gherkin-3d");
+const DATA = path.resolve(ROOT, process.env.ASSET_DATA ?? "../yumon-pet/training-cache/gherkin-3d-v3");
 const SAMPLES = Number(process.env.ASSET_SAMPLES ?? 300);
 const SHOTS = process.env.SCREENSHOT_DIR ?? path.join(ROOT, "test-output");
 const OUT = path.join(ROOT, "test-output", "asset-harness");
@@ -76,7 +76,8 @@ try {
         // Width/depth are the span, height is from the ground; nothing below it.
         const [lo, hi] = [r.bounds.min, r.bounds.max];
         const off = [Math.abs(hi[0] - lo[0] - r.box.w), Math.abs(hi[1] - r.box.h), Math.abs(hi[2] - lo[2] - r.box.d), Math.max(0, -lo[1])];
-        if (Math.max(...off) > 0.06) problems.push(`${where}: parts span ${lo.map((v) => v.toFixed(2))}..${hi.map((v) => v.toFixed(2))}, box ${r.box.w} x ${r.box.h} x ${r.box.d}`);
+        // 0.06 world units for v2; v3's whole units round each size, so 1% of the largest side.
+        if (Math.max(...off) > Math.max(0.06, 0.01 * Math.max(r.box.w, r.box.h, r.box.d))) problems.push(`${where}: parts span ${lo.map((v) => v.toFixed(2))}..${hi.map((v) => v.toFixed(2))}, box ${r.box.w} x ${r.box.h} x ${r.box.d}`);
       }
     }
     assert.equal(problems.length, 0, `${problems.length} problems:\n${problems.slice(0, 15).join("\n")}`);

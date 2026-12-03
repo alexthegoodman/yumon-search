@@ -16,7 +16,7 @@ import { SPECIALISTS } from "../server/studio/specialists.ts";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const MODELS = path.join(ROOT, "models");
 const CACHE = path.join(ROOT, "..", "yumon-pet", "training-cache");
-const DATASET = { idea: "gherkin-idea", ml_arch: "gherkin-ml-arch", game_logic: "gherkin-game", crud_api: "gherkin-crud-api", ui_logic: "gherkin-ui-logic", short_article: "gherkin-article", motion_video: "gherkin-motion", asset_3d: "gherkin-3d" };
+const DATASET = { idea: "gherkin-idea", ml_arch: "gherkin-ml-arch", game_logic: "gherkin-game", crud_api: "gherkin-crud-api", ui_logic: "gherkin-ui-logic", short_article: "gherkin-article", motion_video: "gherkin-motion", asset_3d: "gherkin-3d-v3" };
 const SAMPLES = 300;
 
 const results = [];

@@ -112,7 +112,7 @@ npm run build && npm run test:ui   # tests/monitor.feature: the monitor in Chrom
 npm run build && npm run test:search  # tests/search.feature: search page + Yumon chat in Chrome (needs link:yumon + a GPU)
 npm run test:yumon                 # tests/yumon.feature: int8 vs f32 logits on Dawn, chat API (needs link:yumon + a GPU)
 npm run test:asset                 # tests/asset-view.feature: Studio's 3D view vs a dataset's grammar + samples, no server/model
-                                   #   ASSET_DATA=<dir with units.jsonl + grammar.json> (default ../yumon-pet/training-cache/gherkin-3d)
+                                   #   ASSET_DATA=<dir with units.jsonl + grammar.json> (default ../yumon-pet/training-cache/gherkin-3d-v3)
 ```
 
 Both run against mock sites on 127.0.0.2-4; no real site is contacted.
