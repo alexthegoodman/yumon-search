@@ -22,6 +22,11 @@ export interface Grammar {
    * Absent in grammars written before it; constrained decoding then leaves slots free.
    */
   slots?: SlotTable;
+  /**
+   * asset_3d grammar v4 only: part name -> Three.js object (src/studio/render/asset4.ts Library),
+   * built by yumon-pet asset_3d_v4_import.mjs from its train split. It is what a part's name means.
+   */
+  library?: Record<string, unknown>;
 }
 
 export type SlotTable = Record<string, Record<string, { values: string[] } | { words: number; chars?: string }>>;
@@ -38,5 +43,5 @@ export async function readGrammar(dir: string): Promise<Grammar | null> {
   const g = JSON.parse(raw);
   if (g?.format !== GRAMMAR_FORMAT) throw new Error(`${dir}/grammar.json: format ${g?.format}, expected ${GRAMMAR_FORMAT}`);
   if (!g.templates || typeof g.templates !== "object") throw new Error(`${dir}/grammar.json: no templates`);
-  return { format: g.format, generator: g.generator, sha256: g.sha256, templates: g.templates, singular: g.singular, slots: g.slots };
+  return { format: g.format, generator: g.generator, sha256: g.sha256, templates: g.templates, singular: g.singular, slots: g.slots, library: g.library };
 }

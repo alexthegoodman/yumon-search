@@ -2,7 +2,7 @@
 // with no server and no model. Builds tests/support/asset-harness with Vite, serves it, and runs it
 // in the system Chrome (SwiftShader WebGL, like tests/studio.test.mjs).
 // Usage: node tests/asset-view.test.mjs
-//   ASSET_DATA=<dataset dir with units.jsonl + grammar.json>  (default ../yumon-pet/training-cache/gherkin-3d-v3)
+//   ASSET_DATA=<dataset dir with units.jsonl + grammar.json>  (default ../yumon-pet/training-cache/gherkin-3d-v4-threejs)
 //   ASSET_SAMPLES=300  SCREENSHOT_DIR=test-output
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -14,7 +14,7 @@ import react from "@vitejs/plugin-react";
 import { chromium } from "playwright-core";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const DATA = path.resolve(ROOT, process.env.ASSET_DATA ?? "../yumon-pet/training-cache/gherkin-3d-v3");
+const DATA = path.resolve(ROOT, process.env.ASSET_DATA ?? "../yumon-pet/training-cache/gherkin-3d-v4-threejs");
 const SAMPLES = Number(process.env.ASSET_SAMPLES ?? 300);
 const SHOTS = process.env.SCREENSHOT_DIR ?? path.join(ROOT, "test-output");
 const OUT = path.join(ROOT, "test-output", "asset-harness");
@@ -59,9 +59,21 @@ try {
   page.on("pageerror", (e) => console.error("    page error:", e.message));
   await page.goto(URL_);
   await page.waitForFunction(() => window.ready === true);
-  await page.evaluate((t) => window.setup(t), grammar.templates);
+  await page.evaluate(([t, lib]) => window.setup(t, lib), [grammar.templates, grammar.library]);
 
   console.log(`Feature: Studio's 3D asset view draws what the spec says (${path.relative(ROOT, DATA)}, ${units.length} samples)`);
+
+  if (grammar.library) {
+    await scenario("The renderer reads v4 with the importer's own rules", async () => {
+      // render/asset4.ts is a copy of yumon-pet's asset_3d_v4.ts: the importer wrote the data with it.
+      const theirs = path.join(ROOT, "..", "yumon-pet", "scripts", "gherkin", "asset_3d_v4.ts");
+      if (fs.existsSync(theirs)) {
+        const norm = (f) => fs.readFileSync(f, "utf8").replace(/\r\n/g, "\n");
+        assert.equal(norm(path.join(ROOT, "src", "studio", "render", "asset4.ts")), norm(theirs), "src/studio/render/asset4.ts differs from yumon-pet scripts/gherkin/asset_3d_v4.ts: copy it over");
+      }
+      assert.ok(Object.keys(grammar.library).length > 0, "grammar.json has a library");
+    });
+  }
 
   await scenario(`Every sample is understood and every part is placed (first ${Math.min(SAMPLES, units.length)})`, async () => {
     const problems = [];
@@ -72,6 +84,16 @@ try {
       if (!r.parts.length) problems.push(`${where}: no parts`);
       if (r.orphans.length) problems.push(`${where}: no parent for ${r.orphans.join(", ")}`);
       if (r.outside.length) problems.push(`${where}: outside the box: ${r.outside.join(", ")}`);
+      if (r.layout) {
+        // v4: the renderer's layout of the text is the importer's, and every mesh sits inside it
+        // (rotated round shapes are smaller than their box; nothing reaches out of it).
+        if (u.bounds) {
+          const d = [0, 1, 2].flatMap((i) => [Math.abs(r.layout.min[i] - u.bounds[0][i]), Math.abs(r.layout.max[i] - u.bounds[1][i])]);
+          if (Math.max(...d) > 1e-3) problems.push(`${where}: layout ${JSON.stringify(r.layout)} vs importer ${JSON.stringify(u.bounds)}`);
+        }
+        const out = [0, 1, 2].some((i) => r.bounds.min[i] < r.layout.min[i] - 1e-3 || r.bounds.max[i] > r.layout.max[i] + 1e-3);
+        if (out) problems.push(`${where}: meshes ${JSON.stringify(r.bounds)} reach outside the layout ${JSON.stringify(r.layout)}`);
+      }
       if (r.box) {
         // Width/depth are the span, height is from the ground; nothing below it.
         const [lo, hi] = [r.bounds.min, r.bounds.max];

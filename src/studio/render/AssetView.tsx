@@ -1,4 +1,10 @@
-// asset_3d (grammar v3, yumon-pet scripts/gherkin/asset_3d_ir.mjs; most v2 lines still read, not
+// asset_3d. Grammar v4 (yumon-pet scripts/gherkin/asset_3d_v4.ts, copied here as asset4.ts) has no
+// numbers: "Scenario: Add the hull" names a Three.js object in the checkpoint's library (grammar.json
+// `library`), "make it big and long in primary" scales it, rotation words turn it and "put it on the
+// top of the deck, far left" places it against an earlier part. asset4.ts lays it out (the same code
+// the importer wrote the data with); this file only builds the meshes.
+//
+// Grammar v3 (yumon-pet scripts/gherkin/asset_3d_ir.mjs; most v2 lines still read, not
 // v2's "turn it d degrees around x"): one part
 // per scenario. A part is a primitive with its local size (x = width, y = height, z = depth before
 // rotation), a material slot from the Background, and a position: "place it 12 left, 3 front, 0 up"
@@ -14,6 +20,8 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
+import { libraryOf } from "../grammar.ts";
+import { type Geo, type Laid, type Library, type PartSpec, ORDINALS, applyStep, layout, lookText, newPart } from "./asset4.ts";
 import { type Line, type RenderProps, cap, first, lines } from "./util.ts";
 
 // Keep in sync with yumon-pet scripts/gherkin/asset_3d_ir.mjs (COLORS, FINISHES).
@@ -217,6 +225,152 @@ function half(p: Part, q: THREE.Quaternion): V3 {
   return [0, 1, 2].map((i) => Math.abs(e[i]) * h[0] + Math.abs(e[4 + i]) * h[1] + Math.abs(e[8 + i]) * h[2]) as V3;
 }
 
+// ---------- grammar v4 ----------
+
+/** v4 when parts are made from library names ("make it ... in <slot>"). */
+export const isV4 = (ls: Line[]) => ls.some((l) => l.m?.key === "t_.made" || l.m?.key === "t_.made1");
+
+/** v4: each scenario's part (named by its "Add the <name>" title) and the scenario it came from. */
+export function specsOf(ls: Line[]): { specs: PartSpec[]; scenarios: number[] } {
+  const specs: PartSpec[] = [], scenarios: number[] = [];
+  let cur: PartSpec | null = null;
+  let at = -1;
+  for (const l of ls) {
+    const m = l.m;
+    if (!m || l.scenario < 0) continue;
+    if (m.key === "t_.made" || m.key === "t_.made1") {
+      const name = /^add the (.+)$/i.exec(l.where.trim())?.[1] ?? `part ${specs.length + 1}`;
+      cur = newPart(name, m.key, m.slots);
+      at = l.scenario;
+      specs.push(cur);
+      scenarios.push(l.scenario);
+    } else if (cur && at === l.scenario) applyStep(cur, m.key, m.slots);
+  }
+  return { specs, scenarios };
+}
+
+const TAU = Math.PI * 2;
+/** A library object's geometry, centered and scaled to fill `size` (its own axes). */
+function geometry4(geo: Geo, size: [number, number, number]): THREE.BufferGeometry {
+  const p = geo.p ?? {};
+  let g: THREE.BufferGeometry;
+  switch (geo.g) {
+    case "Sphere":
+      g = new THREE.SphereGeometry(1, p.widthSegments ?? 32, p.heightSegments ?? 16, p.phiStart ?? 0, p.phiLength ?? TAU, p.thetaStart ?? 0, p.thetaLength ?? Math.PI);
+      break;
+    case "Cylinder":
+      g = new THREE.CylinderGeometry(p.radiusTop ?? 1, p.radiusBottom ?? 1, 1, p.radialSegments ?? 32, 1, false, 0, p.thetaLength ?? TAU);
+      break;
+    case "Cone":
+      g = new THREE.ConeGeometry(1, 1, p.radialSegments ?? 32, 1, false, 0, p.thetaLength ?? TAU);
+      break;
+    case "Capsule":
+      g = new THREE.CapsuleGeometry(p.radius ?? 1, p.length ?? 1, 6, 16);
+      break;
+    case "Torus":
+      g = new THREE.TorusGeometry(p.radius ?? 1, p.tube ?? 0.4, p.radialSegments ?? 12, p.tubularSegments ?? 48, p.arc ?? TAU);
+      break;
+    case "Icosahedron":
+      g = new THREE.IcosahedronGeometry(1, p.detail ?? 0);
+      break;
+    case "Dodecahedron":
+      g = new THREE.DodecahedronGeometry(1, p.detail ?? 0);
+      break;
+    case "Octahedron":
+      g = new THREE.OctahedronGeometry(1, p.detail ?? 0);
+      break;
+    case "Tetrahedron":
+      g = new THREE.TetrahedronGeometry(1, p.detail ?? 0);
+      break;
+    default:
+      g = new THREE.BoxGeometry(1, 1, 1);
+  }
+  g.computeBoundingBox();
+  const b = g.boundingBox!;
+  const c = b.getCenter(new THREE.Vector3()), e = b.getSize(new THREE.Vector3());
+  return g.translate(-c.x, -c.y, -c.z).scale(size[0] / Math.max(e.x, 1e-6), size[1] / Math.max(e.y, 1e-6), size[2] / Math.max(e.z, 1e-6));
+}
+
+interface Built4 extends Built {
+  laid: Laid[];
+  scenarios: number[];
+  /** The layout's world box (asset4.ts halfBox rule). */
+  bounds: [number[], number[]];
+}
+
+function build4(specs: PartSpec[], scenarios: number[], mats: ReturnType<typeof materialsOf>, lib: Library): Built4 {
+  const root = new THREE.Group();
+  const { parts: laid, bounds } = layout(specs, lib);
+  const cache = new Map<string, THREE.MeshPhysicalMaterial>();
+  const material = (slot: string) => {
+    const m = mats[slot] ?? mats.primary ?? Object.values(mats)[0];
+    const key = m ? `${m.finish} ${m.color}` : "default";
+    let mat = cache.get(key);
+    if (!mat) {
+      const f = FINISHES[m?.finish ?? ""] ?? FINISHES.satin;
+      const color = new THREE.Color(COLORS[m?.color ?? ""] ?? "#b8b2a6");
+      // Double sided: library objects include open arcs (half cylinders, domes, arches).
+      mat = new THREE.MeshPhysicalMaterial({ color, roughness: f.roughness, metalness: f.metalness, transmission: f.transmission ?? 0, thickness: f.transmission ? 0.3 : 0, side: THREE.DoubleSide });
+      if (f.emissive) {
+        mat.emissive = color;
+        mat.emissiveIntensity = f.emissive;
+      }
+      cache.set(key, mat);
+    }
+    return mat;
+  };
+  for (const p of laid) {
+    const mesh = new THREE.Mesh(geometry4(p.geo, p.size), material(p.spec.slot));
+    const m = p.m;
+    mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().set(m[0], m[1], m[2], 0, m[3], m[4], m[5], 0, m[6], m[7], m[8], 0, 0, 0, 0, 1));
+    mesh.position.set(...p.at);
+    // Copies as asset4.ts copiesOf: linear, then radial about the vertical axis, then mirrors.
+    let copies: THREE.Object3D[] = [mesh];
+    const lin = p.spec.linear;
+    if (lin) {
+      const step = lin.sign * lin.spacing * 2 * p.half[lin.axis];
+      const axis = (["x", "y", "z"] as const)[lin.axis];
+      copies = copies.flatMap((c) => Array.from({ length: lin.count }, (_, k) => {
+        const o = k ? c.clone() : c;
+        o.position[axis] += k * step;
+        return o;
+      }));
+    }
+    const n = p.spec.radial ?? 1;
+    if (n > 1) {
+      copies = copies.flatMap((c) => Array.from({ length: n }, (_, k) => {
+        const g = new THREE.Group();
+        g.rotation.y = (k * TAU) / n;
+        g.add(k ? c.clone() : c);
+        return g;
+      }));
+    }
+    for (const a of p.spec.mirror) {
+      copies = copies.flatMap((c) => {
+        const g = new THREE.Group();
+        g.scale[a === 0 ? "x" : "z"] = -1;
+        g.add(c.clone());
+        return [c, g];
+      });
+    }
+    const group = new THREE.Group();
+    group.name = p.spec.name;
+    group.add(...copies);
+    root.add(group);
+  }
+  return { group: root, outside: new Set(), orphans: new Set(laid.filter((p) => p.orphan).map((p) => p.spec.name)), frame: null, laid, scenarios, bounds };
+}
+
+/** How a v4 part reads in the list: its look, where its shape came from, and where it sits. */
+function describe4(p: Laid): string {
+  const look = lookText(p.spec.look);
+  const own = p.spec.name.split(" ").filter((w, i) => i || !ORDINALS.includes(w)).join(" ");
+  const from = p.key === null ? "default box" : p.key === own ? p.geo.g.toLowerCase() : `${p.geo.g.toLowerCase()} from "${p.key}"`;
+  const put = p.spec.put;
+  const where = !put ? "at the center" : put.side === null ? `inside the ${put.parent}` : `${["into", "on", "off", "far off"][put.depth]} the ${put.side} of the ${put.parent}`;
+  return `${look ? `${look} ` : ""}${from}, ${where}`;
+}
+
 interface Built {
   group: THREE.Group;
   /** Names of parts that reach outside the Background's box, or whose parent is missing. */
@@ -323,6 +477,24 @@ function build(parts: Part[], mats: ReturnType<typeof materialsOf>, box: { w: nu
 /** What the view would build from a spec, for tests: parts, and the ones it would flag. */
 export function assetReport(spec: RenderProps["spec"]) {
   const ls = lines("asset_3d", spec);
+  if (isV4(ls)) {
+    const { specs, scenarios } = specsOf(ls);
+    const b = build4(specs, scenarios, materialsOf(ls), libraryOf("asset_3d"));
+    const mesh = new THREE.Box3().setFromObject(b.group);
+    b.group.traverse((o) => {
+      if (o instanceof THREE.Mesh) o.geometry.dispose();
+    });
+    return {
+      parts: specs.map((p) => p.name),
+      unmatched: ls.filter((l) => !l.m).map((l) => l.step.text),
+      outside: [] as string[],
+      orphans: [...b.orphans],
+      box: null,
+      bounds: { min: mesh.min.toArray(), max: mesh.max.toArray() },
+      layout: { min: b.bounds[0], max: b.bounds[1] },
+      defaults: b.laid.filter((p) => p.key === null).length,
+    };
+  }
   const parts = partsOf(ls);
   const size = first(ls, "g.size");
   const box = Number(size.w) > 0 ? { w: Number(size.w), h: Number(size.h), d: Number(size.d) } : null;
@@ -343,12 +515,36 @@ export function assetReport(spec: RenderProps["spec"]) {
 
 export function AssetView({ spec, onPoint, still }: RenderProps) {
   const ls = useMemo(() => lines("asset_3d", spec), [spec]);
-  const parts = useMemo(() => partsOf(ls), [ls]);
+  const v4 = useMemo(() => (isV4(ls) ? specsOf(ls) : null), [ls]);
+  const parts = useMemo(() => (v4 ? [] : partsOf(ls)), [ls, v4]);
   const mats = useMemo(() => materialsOf(ls), [ls]);
   const size = first(ls, "g.size");
   const light = first(ls, "g.light").light?.trim().toLowerCase() ?? "three-point studio";
   const box = useMemo(() => (Number(size.w) > 0 && Number(size.h) > 0 && Number(size.d) > 0 ? { w: Number(size.w), h: Number(size.h), d: Number(size.d) } : null), [size.w, size.h, size.d]);
-  const built = useMemo(() => build(parts, mats, box), [parts, mats, box]);
+  const built: Built | Built4 = useMemo(() => (v4 ? build4(v4.specs, v4.scenarios, mats, libraryOf("asset_3d")) : build(parts, mats, box)), [v4, parts, mats, box]);
+  // One list for both grammars: name, what it is, how it repeats.
+  const items = useMemo(() => {
+    if ("laid" in built) {
+      const b = built as Built4;
+      return b.laid.map((p, i) => ({
+        key: `${b.scenarios[i]}-${p.spec.name}`, scenario: b.scenarios[i], name: p.spec.name, parent: p.spec.put?.parent, desc: describe4(p),
+        extra: [
+          ...(p.spec.linear ? [`x${p.spec.linear.count} in a row`] : []),
+          ...(p.spec.radial ? [`x${p.spec.radial} around the center`] : []),
+          ...(p.spec.mirror.length ? [`mirrored on ${p.spec.mirror.map((a) => "xyz"[a]).join(" and ")}`] : []),
+        ],
+      }));
+    }
+    return parts.map((p) => ({
+      key: `${p.scenario}-${p.name}`, scenario: p.scenario, name: p.name, parent: p.mount?.parent, desc: `${p.prim} ${p.size.join(" x ")}`,
+      extra: [
+        ...(p.mount ? [`on the ${p.mount.side} of the ${p.mount.parent}`] : []),
+        ...(p.linear ? [`x${p.linear.count} along ${p.linear.axis}`] : []),
+        ...(p.radial ? [`x${p.radial} around the center`] : []),
+        ...(p.mirror.length ? [`mirrored on ${p.mirror.join(" and ")}`] : []),
+      ],
+    }));
+  }, [built, parts]);
   const host = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -414,7 +610,7 @@ export function AssetView({ spec, onPoint, still }: RenderProps) {
       renderer.render(scene, camera);
       const img = document.createElement("img");
       img.src = renderer.domElement.toDataURL("image/png");
-      img.alt = `${spec.title}: ${parts.length} parts`;
+      img.alt = `${spec.title}: ${items.length} parts`;
       controls.dispose();
       dispose();
       el.replaceChild(img, renderer.domElement);
@@ -434,7 +630,7 @@ export function AssetView({ spec, onPoint, still }: RenderProps) {
       dispose();
       el.removeChild(renderer.domElement);
     };
-  }, [still, spec.title, built, light]);
+  }, [still, spec.title, built, light, items.length]);
 
   // Meshes are shared with every clone of the group; release them with the build.
   useEffect(() => () => built.group.traverse((o) => {
@@ -445,18 +641,15 @@ export function AssetView({ spec, onPoint, still }: RenderProps) {
     <div className="asset">
       <div ref={host} className="asset-view" />
       {!still && <ul className="asset-parts">
-        {parts.map((p) => (
-          <li key={`${p.scenario}-${p.name}`} onMouseEnter={() => onPoint?.(p.scenario)} onMouseLeave={() => onPoint?.(null)} className={built.outside.has(p.name) || built.orphans.has(p.name) ? "asset-part-warn" : undefined}>
-            <b>{cap(p.name)}</b> {p.prim} {p.size.join(" x ")}
-            {p.mount && <i> on the {p.mount.side} of the {p.mount.parent}</i>}
-            {p.linear && <i> x{p.linear.count} along {p.linear.axis}</i>}
-            {p.radial && <i> x{p.radial} around the center</i>}
-            {p.mirror.length > 0 && <i> mirrored on {p.mirror.join(" and ")}</i>}
-            {built.orphans.has(p.name) && <em> no part named {p.mount?.parent} before it</em>}
+        {items.map((p) => (
+          <li key={p.key} onMouseEnter={() => onPoint?.(p.scenario)} onMouseLeave={() => onPoint?.(null)} className={built.outside.has(p.name) || built.orphans.has(p.name) ? "asset-part-warn" : undefined}>
+            <b>{cap(p.name)}</b> {p.desc}
+            {p.extra.map((x) => <i key={x}> {x}</i>)}
+            {built.orphans.has(p.name) && <em> no part named {p.parent} before it</em>}
             {built.outside.has(p.name) && <em> outside the bounding box</em>}
           </li>
         ))}
-        {!parts.length && <li>No geometry lines yet.</li>}
+        {!items.length && <li>No geometry lines yet.</li>}
       </ul>}
     </div>
   );

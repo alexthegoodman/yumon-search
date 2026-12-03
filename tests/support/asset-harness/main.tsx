@@ -4,10 +4,11 @@ import { createRoot } from "react-dom/client";
 import { parse } from "../../../src/studio/gherkin.ts";
 import { setGrammar } from "../../../src/studio/grammar.ts";
 import { AssetView, assetReport } from "../../../src/studio/render/AssetView.tsx";
+import type { Library } from "../../../src/studio/render/asset4.ts";
 
 const root = createRoot(document.getElementById("root")!);
 const w = window as any;
-w.setup = (templates: Record<string, string>) => setGrammar({ asset_3d: { sha256: "harness", generator: "harness", templates } });
+w.setup = (templates: Record<string, string>, library?: Library) => setGrammar({ asset_3d: { sha256: "harness", generator: "harness", templates, library } });
 w.report = (text: string) => assetReport(parse(text));
 w.show = (texts: string[], still = true) =>
   root.render(

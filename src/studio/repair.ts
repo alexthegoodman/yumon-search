@@ -226,7 +226,7 @@ const PASSES: Record<string, (spec: Spec, brief: Brief, fixes: Fix[]) => void> =
       const fallback = slots.has("primary") ? "primary" : [...slots][0];
       const missing = new Set<string>();
       const n = rewrite("asset_3d", spec, (key, s) => {
-        if (key !== "t_.shape" || slots.has(s.slot.trim().toLowerCase())) return false;
+        if (!["t_.shape", "t_.made", "t_.made1"].includes(key) || slots.has(s.slot.trim().toLowerCase())) return false;
         missing.add(s.slot.trim());
         s.slot = fallback;
         return true;

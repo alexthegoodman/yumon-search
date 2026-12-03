@@ -3,6 +3,8 @@
 // The templates are each checkpoint's own grammar.json (GET /api/studio/grammar), loaded once
 // before the page renders, so they always match the weights the server is running.
 
+import type { Library } from "./render/asset4.ts";
+
 export interface Match {
   /** Template key, without the ~1 singular suffix: what the renderers look for. */
   key: string;
@@ -24,6 +26,8 @@ export interface GrammarInfo {
   sha256: string;
   generator: string;
   templates: Record<string, string>;
+  /** asset_3d v4: part name -> Three.js object (render/asset4.ts). */
+  library?: Library;
 }
 
 let GRAMMAR: Record<string, GrammarInfo> = {};
@@ -88,6 +92,11 @@ export function fill(id: string, key: string, slots: Record<string, string>): st
   const template = GRAMMAR[id]?.templates[key];
   if (!template) throw new Error(`${id}: no template ${key}`);
   return template.replace(/\{([a-z0-9_]+)\}/g, (_, n) => slots[n] ?? `{${n}}`).toLowerCase();
+}
+
+/** The station's part library (asset_3d grammar v4), or an empty one. */
+export function libraryOf(id: string): Library {
+  return GRAMMAR[id]?.library ?? {};
 }
 
 export function hasGrammar(id: string): boolean {
