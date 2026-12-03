@@ -11,7 +11,8 @@ import { CATEGORIES, EXTRACT_SCHEMAS, type RunOptions, SPECIALISTS, SUMMARY_STYL
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const MODELS = path.resolve(ROOT, process.env.STUDIO_MODELS_DIR ?? "models");
 const MAX_TEXT = 6000;
-const MAX_TOKENS = 500;
+// Generation also stops when the checkpoint's context is full (512 for most, 1024 for asset_3d).
+const MAX_TOKENS = 1024;
 
 export interface RunRequest {
   specialist: SpecialistId;
