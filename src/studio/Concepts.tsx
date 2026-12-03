@@ -7,9 +7,11 @@ import { STATION, STATIONS } from "./stations.ts";
 
 export const GRID_SIZE = 16;
 export const VARIETY: { label: string; temperature: number }[] = [
-  { label: "close", temperature: 0.6 },
-  { label: "varied", temperature: 0.8 },
-  { label: "wild", temperature: 1.0 },
+  { label: "tight", temperature: 0.6 },
+  { label: "moderate", temperature: 0.7 },
+  { label: "varied", temperature: 0.9 },
+  { label: "creative", temperature: 1.0 },
+  { label: "confused", temperature: 1.2 }
 ];
 
 export const newSeed = () => Math.floor(Math.random() * 2 ** 31);
