@@ -13,7 +13,8 @@ type Tensor = hf.Tensor;
  * interleaved-pair RoPE and RMSNorm (eps 1e-6). Burn-trained checkpoints
  * (yumon-pet `export_dec_safetensors`) also bring Engram layers (engram.rs) and a looped
  * core (looped.rs), squared-ReLU MLPs (mlp_kind relu2) and Engram SOM heads over a torus
- * N-Grammer (docs/SOM.md); their config.json names a `model.safetensors`.
+ * N-Grammer (docs/SOM.md) and DeepCrossAttention mixes (dca.rs, docs/DCA.md); their config.json
+ * names a `model.safetensors`.
  */
 
 export interface NgramConfig {
@@ -42,6 +43,7 @@ export interface YumonConfig {
   mlp_kind?: "swiglu" | "relu2";
   engram?: EngramConfig | null;
   loop?: LoopConfig | null;
+  dca?: DcaConfig | null;
   /** f32 weights file (default model.pt). */
   weights?: string;
 }
@@ -69,6 +71,16 @@ export interface LoopConfig {
   core: [number, number];
   passes: number;
   inject: "none" | "add" | "add_norm";
+}
+
+/** yumon-pet dca.rs: the residual stream kept as separate entries (docs/DCA.md). */
+export interface DcaConfig {
+  /** Most recent block outputs kept as their own entries. */
+  k: number;
+  /** Keep the state entering the looped core (pass 0) as an entry. */
+  prelude?: boolean;
+  /** RMS-normalize each entry inside the score (default true). */
+  score_norm?: boolean;
 }
 
 /** One block application: block, pass, KV cache slot (looped.rs `steps`). */
@@ -102,6 +114,80 @@ function inject(mode: LoopConfig["inject"], x: Tensor, e: Tensor): Tensor {
   const rms = (t: Tensor) => t.square().mean(-1, true).add(EPS).sqrt();
   const y = x.add(e);
   return y.mul(rms(x).div(rms(y)));
+}
+
+/**
+ * One GRN-v3 mix over the DCA stack: sum_i G_i * (b_i + relu(w . norm(G_i))), b [slots, width]
+ * per entry and feature, w [width] scoring each entry per token.
+ */
+class DcaGrn extends nn.Module<[Tensor, Tensor], Tensor> {
+  readonly b: hf.nn.Parameter;
+  readonly w: hf.nn.Parameter;
+  constructor(slots: number, width: number) {
+    super();
+    const b = hf.zeros([slots, width]); // loaded from the checkpoint
+    this.b = new nn.Parameter(b);
+    b.dispose();
+    const w = hf.zeros([width]);
+    this.w = new nn.Parameter(w);
+    w.dispose();
+  }
+  /** `g` and its score input `gHat` [b, s, slots, w] -> [b, s, w]. */
+  forward([g, gHat]: [Tensor, Tensor]): Tensor {
+    const score = gHat.mul(this.w).sum(-1, true).relu(); // [b, s, slots, 1]
+    return g.mul(this.b.add(score)).sum(2);
+  }
+}
+
+/**
+ * dca.rs DcaStack: the input (embeddings), the prelude entry if kept, the sum of older block
+ * outputs and the last k outputs newest first. Absent entries are zeros. `total` is the plain
+ * residual stream, which N-Grammer and Engram layers read.
+ */
+class DcaStack {
+  input: Tensor;
+  prelude: Tensor | null = null;
+  middle: Tensor | null = null;
+  /** Newest first, at most k. */
+  recent: Tensor[] = [];
+  total: Tensor;
+  readonly cfg: DcaConfig;
+  constructor(cfg: DcaConfig, x: Tensor) {
+    this.cfg = cfg;
+    this.input = x;
+    this.total = x;
+  }
+  /** `next` replaces the plain stream; the change joins the newest entry. */
+  update(next: Tensor): void {
+    const delta = next.sub(this.total);
+    if (this.recent.length) this.recent[0] = this.recent[0].add(delta);
+    else this.input = this.input.add(delta);
+    this.total = next;
+  }
+  pinPrelude(): void {
+    if (this.cfg.prelude) this.prelude = this.total;
+  }
+  /** A block's output becomes the newest entry; the one past k joins the middle sum. */
+  push(out: Tensor): void {
+    this.total = this.total.add(out);
+    this.recent.unshift(out);
+    if (this.recent.length > this.cfg.k) {
+      const old = this.recent.pop()!;
+      this.middle = this.middle ? this.middle.add(old) : old;
+    }
+  }
+  /** G [b, s, slots, w] and the score input (each entry RMS-normalized unless score_norm is false). */
+  stacked(): [Tensor, Tensor] {
+    let zeros: Tensor | undefined;
+    const zero = () => (zeros ??= hf.zerosLike(this.input));
+    const entries = [this.input];
+    if (this.cfg.prelude) entries.push(this.prelude ?? zero());
+    entries.push(this.middle ?? zero());
+    for (let i = 0; i < this.cfg.k; i++) entries.push(this.recent[i] ?? zero());
+    const g = hf.cat(entries.map((e) => e.unsqueeze(2)), 2);
+    const gHat = this.cfg.score_norm === false ? g : g.div(g.square().mean(-1, true).add(EPS).sqrt());
+    return [g, gHat];
+  }
 }
 
 const linear = (i: number, o: number) => new nn.Linear(i, o, { bias: false });
@@ -240,23 +326,40 @@ class Block extends nn.Module<[Tensor, Step], Tensor> {
     this.mlp = cfg.mlp_kind === "relu2" ? new Relu2(mlpIn, cfg.ff_dim, w) : new SwiGLU(mlpIn, cfg.ff_dim, w);
   }
 
-  forward([x, { rope, offset, cache, slot }]: [Tensor, Step]): Tensor {
-    const [b, s, w] = x.shape;
+  forward([x, step]: [Tensor, Step]): Tensor {
     const n = this.attn_norm.call(x);
+    const { x: h, mlp } = this.run(x, [n, n, n], step);
+    return h.add(mlp);
+  }
+
+  /**
+   * DCA block (dca.rs forward_dca): q, k and v read their own mixes, the gate and the MLP's
+   * residual base the query mix. Returns attention + MLP, the block's new stack entry.
+   */
+  forwardDca([xq, xk, xv]: [Tensor, Tensor, Tensor], step: Step): Tensor {
+    const norm = (t: Tensor) => this.attn_norm.call(t);
+    const { attn, mlp } = this.run(xq, [norm(xq), norm(xk), norm(xv)], step);
+    return attn.add(mlp);
+  }
+
+  /** Attention over the normed q / k / v inputs, x + attention, and the MLP's output on it. */
+  private run(x: Tensor, [n, nk, nv]: [Tensor, Tensor, Tensor], { rope, offset, cache, slot }: Step): { x: Tensor; attn: Tensor; mlp: Tensor } {
+    const [b, s, w] = x.shape;
     const split = (t: Tensor) => t.reshape([b, s, this.heads, -1]).transpose(1, 2);
     const q = rope.forward(split(this.q.call(n)), offset);
-    let k = rope.forward(split(this.k.call(n)), offset);
-    let v = split(this.v.call(n));
+    let k = rope.forward(split(this.k.call(nk)), offset);
+    let v = split(this.v.call(nv));
     if (cache) [k, v] = cache.append(slot, k, v);
     // One new token sees every cached key; a prompt after cached tokens needs the offset mask.
     const opts = offset === 0 ? { isCausal: s > 1 } : s > 1 ? { attnMask: causalMask(s, offset) } : {};
     let attn = nn.F.scaledDotProductAttention(q, k, v, opts);
     // headwise gates are [b, heads, s, 1] and broadcast over the head dim.
     if (this.gate) attn = attn.mul(split(this.gate.call(n)).sigmoid());
-    x = x.add(this.o.call(attn.transpose(1, 2).reshape([b, s, w])));
+    const out = this.o.call(attn.transpose(1, 2).reshape([b, s, w]));
+    x = x.add(out);
     let m = this.ffn_norm.call(x);
     if (this.jl) m = m.matmul(this.jl);
-    return x.add(this.mlp.call(m));
+    return { x, attn: out, mlp: this.mlp.call(m) };
   }
 }
 
@@ -529,6 +632,8 @@ export class YumonDec extends nn.Module<Tensor, Tensor> {
   readonly ngram: Ngram[];
   readonly engram: (hf.nn.Engram | SomEngram)[];
   readonly steps: LoopStep[];
+  /** DCA mixes: q, k, v per loop step, then the final one (dca.N.b / dca.N.w). */
+  readonly dca: DcaGrn[];
   readonly norm: hf.nn.RMSNorm;
   readonly head_down: Lin | null;
   readonly token_head: Lin | null;
@@ -565,6 +670,10 @@ export class YumonDec extends nn.Module<Tensor, Tensor> {
       this.engram[l] = layer;
     }
     this.steps = loopSteps(cfg.loop, cfg.n_layers);
+    const d = cfg.dca;
+    if (d && cfg.loop && cfg.loop.inject !== "none") throw new Error("dca needs loop.inject \"none\"");
+    const slots = d ? 2 + (d.prelude ? 1 : 0) + d.k : 0;
+    this.dca = d ? Array.from({ length: 3 * this.steps.length + 1 }, () => new DcaGrn(slots, w)) : [];
     this.norm = new nn.RMSNorm(w, { eps: EPS });
     this.head_down = tied && t !== w ? linear(w, t) : null;
     this.token_head = tied ? null : new nn.Linear(w, cfg.vocab_size);
@@ -581,13 +690,16 @@ export class YumonDec extends nn.Module<Tensor, Tensor> {
     onStage?.("embed_in", x);
     const loop = this.cfg.loop;
     let prelude: Tensor | undefined;
+    // DCA: layers before a block run on the plain stream (the stack's total).
+    const stack = this.cfg.dca ? new DcaStack(this.cfg.dca, x) : null;
     // Cluster ids of the latest N-Grammer layer, for Engram SOM heads.
     let codes: Tensor | undefined;
-    for (const { layer: l, pass, slot } of this.steps) {
+    for (const [i, { layer: l, pass, slot }] of this.steps.entries()) {
       if (pass === 0) {
         const ng = this.ngram[l];
         if (ng) {
           ({ x, ids: codes } = ng.run(x, cache, `ngram.${l}`));
+          stack?.update(x);
           onStage?.(`ngram.${l}`, x);
         }
         const en = this.engram[l];
@@ -596,16 +708,30 @@ export class YumonDec extends nn.Module<Tensor, Tensor> {
             if (!codes) throw new Error(`engram.${l}: SOM heads need an N-Grammer layer at or before it`);
             x = x.add(en.call({ x, ids: ids!, codes, cache }));
           } else x = x.add(en.call({ hidden: x, ids: ids!, cache }));
+          stack?.update(x);
           onStage?.(`engram.${l}`, x);
         }
       }
-      // looped.rs loop_entry: keep the prelude output, re-inject it on later passes.
-      if (loop && l === loop.core[0] && loop.passes > 1 && loop.inject !== "none") {
-        if (pass === 0) prelude = x;
-        else x = inject(loop.inject, x, prelude!);
+      const step = { rope: this.rope, offset, cache, slot };
+      if (stack) {
+        if (loop && l === loop.core[0] && pass === 0) stack.pinPrelude();
+        const [g, gHat] = stack.stacked();
+        const mix = (j: number) => this.dca[3 * i + j].call([g, gHat]);
+        stack.push(this.blocks[l].forwardDca([mix(0), mix(1), mix(2)], step));
+        x = stack.total;
+      } else {
+        // looped.rs loop_entry: keep the prelude output, re-inject it on later passes.
+        if (loop && l === loop.core[0] && loop.passes > 1 && loop.inject !== "none") {
+          if (pass === 0) prelude = x;
+          else x = inject(loop.inject, x, prelude!);
+        }
+        x = this.blocks[l].call([x, step]);
       }
-      x = this.blocks[l].call([x, { rope: this.rope, offset, cache, slot }]);
       onStage?.(pass === 0 ? `blocks.${l}` : `blocks.${l}.pass${pass}`, x);
+    }
+    if (stack) {
+      const [g, gHat] = stack.stacked();
+      x = this.dca[this.dca.length - 1].call([g, gHat]);
     }
     if (lastOnly && x.shape[1] > 1) x = x.indexSelect(1, hf.tensor([x.shape[1] - 1]));
     x = this.norm.call(x);
