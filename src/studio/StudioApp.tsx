@@ -109,7 +109,7 @@ export function StudioApp() {
   const scrollTo = (k: string) => requestAnimationFrame(() => document.getElementById(k)?.scrollIntoView({ behavior: "smooth", block: "start" }));
 
   const openGrid = useCallback((station: StationId, brief: Brief) => {
-    const grid: GridSheetData = { kind: "grid", key: key(), station, brief: { ...brief }, temperature: 0.75, cells: freshCells() };
+    const grid: GridSheetData = { kind: "grid", key: key(), station, brief: { ...brief }, temperature: 0.1, cells: freshCells() };
     setSheets((all) => [grid, ...all]);
     scrollTo(grid.key);
   }, []);
