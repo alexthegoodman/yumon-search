@@ -19,7 +19,7 @@ export default defineConfig({
   plugins: [react(), monitorRoute],
   build: {
     // Search page at /, crawler monitor at /monitor, Studio at /studio.
-    rollupOptions: { input: { search: 'index.html', monitor: 'monitor.html', studio: 'studio.html' } },
+    rollupOptions: { input: { search: 'index.html', monitor: 'monitor.html', studio: 'search.html' } },
   },
   server: {
     // The crawler API (npm run crawler).
