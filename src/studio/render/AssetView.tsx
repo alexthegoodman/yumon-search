@@ -222,12 +222,12 @@ export function specsOf(ls: Line[]): { specs: PartSpec[]; scenarios: number[] } 
   return { specs, scenarios };
 }
 
-function build4(specs: PartSpec[], scenarios: number[], mats: ReturnType<typeof materialsOf>, lib: Library): Built4 {
+function build4(specs: PartSpec[], scenarios: number[], mats: ReturnType<typeof materialsOf>, lib: Library, kind?: string): Built4 {
   const root = new THREE.Group();
   const { parts: laid, bounds } = layout(specs, lib);
   const bank = createMaterialBank(mats, true);
   for (const p of laid) {
-    const obj = buildPartObject(p, bank);
+    const obj = buildPartObject(p, bank, { kind });
     const m = p.m;
     obj.quaternion.setFromRotationMatrix(new THREE.Matrix4().set(m[0], m[1], m[2], 0, m[3], m[4], m[5], 0, m[6], m[7], m[8], 0, 0, 0, 0, 1));
     obj.position.set(...p.at);
@@ -379,9 +379,10 @@ function build(parts: Part[], mats: ReturnType<typeof materialsOf>, box: { w: nu
 /** What the view would build from a spec, for tests: parts, and the ones it would flag. */
 export function assetReport(spec: RenderProps["spec"]) {
   const ls = lines("asset_3d", spec);
+  const kind = /\ba 3d (\w+) model\b/i.exec(spec.description.join(" "))?.[1]?.toLowerCase();
   if (isV4(ls)) {
     const { specs, scenarios } = specsOf(ls);
-    const b = build4(specs, scenarios, materialsOf(ls), libraryOf("asset_3d"));
+    const b = build4(specs, scenarios, materialsOf(ls), libraryOf("asset_3d"), kind);
     const mesh = new THREE.Box3().setFromObject(b.group);
     b.group.traverse((o) => {
       if (o instanceof THREE.Mesh) o.geometry.dispose();
@@ -424,8 +425,9 @@ export function AssetView({ spec, onPoint, still }: RenderProps) {
   const mats = useMemo(() => materialsOf(ls), [ls]);
   const size = first(ls, "g.size");
   const light = first(ls, "g.light").light?.trim().toLowerCase() ?? "three-point studio";
+  const kind = useMemo(() => /\ba 3d (\w+) model\b/i.exec(spec.description.join(" "))?.[1]?.toLowerCase(), [spec.description]);
   const box = useMemo(() => (Number(size.w) > 0 && Number(size.h) > 0 && Number(size.d) > 0 ? { w: Number(size.w), h: Number(size.h), d: Number(size.d) } : null), [size.w, size.h, size.d]);
-  const built: Built | Built4 = useMemo(() => (v4 ? build4(v4.specs, v4.scenarios, mats, libraryOf("asset_3d")) : build(parts, mats, box)), [v4, parts, mats, box]);
+  const built: Built | Built4 = useMemo(() => (v4 ? build4(v4.specs, v4.scenarios, mats, libraryOf("asset_3d"), kind) : build(parts, mats, box)), [v4, parts, mats, box, kind]);
   // One list for both grammars: name, what it is, how it repeats.
   const items = useMemo(() => {
     if ("laid" in built) {

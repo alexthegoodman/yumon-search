@@ -259,7 +259,7 @@ function buildTextures(finish: string, colorName: string, baseColor: THREE.Color
 export interface MaterialBank {
   get(slot: string, flat?: boolean): THREE.MeshPhysicalMaterial;
   /** Secondary material for recessed panes, rubber tires, metal rims, etc. */
-  sub(slot: string, role: "dark" | "glass" | "metal" | "glow"): THREE.MeshPhysicalMaterial;
+  sub(slot: string, role: "dark" | "glass" | "metal" | "glow" | "paper"): THREE.MeshPhysicalMaterial;
   dispose(): void;
 }
 
@@ -309,7 +309,7 @@ export function createMaterialBank(
     return mat;
   };
 
-  const sub = (slot: string, role: "dark" | "glass" | "metal" | "glow"): THREE.MeshPhysicalMaterial => {
+  const sub = (slot: string, role: "dark" | "glass" | "metal" | "glow" | "paper"): THREE.MeshPhysicalMaterial => {
     const m = resolve(slot);
     const key = `${role}:${m?.color ?? "default"}:${doubleSided ? "ds" : "ss"}`;
     let mat = subCache.get(key);
@@ -320,6 +320,8 @@ export function createMaterialBank(
       if (role === "dark") {
         const c = base.clone().multiplyScalar(0.32);
         mat = new THREE.MeshPhysicalMaterial({ color: c, roughness: 0.82, metalness: 0.05, side });
+      } else if (role === "paper") {
+        mat = new THREE.MeshPhysicalMaterial({ color: new THREE.Color("#f4f2ec"), roughness: 0.88, metalness: 0, side });
       } else if (role === "glass") {
         mat = new THREE.MeshPhysicalMaterial({
           color: new THREE.Color("#cce2f5"),

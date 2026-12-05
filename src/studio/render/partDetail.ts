@@ -5,11 +5,13 @@ import { type MaterialBank } from "./materials.ts";
 
 const TAU = Math.PI * 2;
 
-/** Normalize any Object3D so its bounding box is centered at (0,0,0) and fits `size` exactly. */
-function normalizeToSize(obj: THREE.Object3D, size: [number, number, number]): void {
+/** Wrap any Object3D in a centered Group whose local bounds fit `size` around (0,0,0). */
+function normalizeToSize(obj: THREE.Object3D, size: [number, number, number]): THREE.Group {
   obj.updateMatrixWorld(true);
   const b = new THREE.Box3().setFromObject(obj);
-  if (b.isEmpty()) return;
+  const wrap = new THREE.Group();
+  wrap.add(obj);
+  if (b.isEmpty()) return wrap;
   const c = b.getCenter(new THREE.Vector3());
   const e = b.getSize(new THREE.Vector3());
   const sx = size[0] / Math.max(e.x, 1e-6);
@@ -17,6 +19,7 @@ function normalizeToSize(obj: THREE.Object3D, size: [number, number, number]): v
   const sz = size[2] / Math.max(e.z, 1e-6);
   obj.position.set(-c.x * sx, -c.y * sy, -c.z * sz);
   obj.scale.set(sx, sy, sz);
+  return wrap;
 }
 
 function normalizeGeo(g: THREE.BufferGeometry, size: [number, number, number]): THREE.BufferGeometry {
@@ -99,6 +102,28 @@ export function baseGeometry(geo: Geo, size: [number, number, number], faceted =
   }
 }
 
+export interface PartContext {
+  /** Asset kind from "A 3D {kind} model of {thing}", e.g. "furniture", "creature", "machine". */
+  kind?: string;
+}
+
+const FURNITURE_PARENTS = new Set([
+  "seat", "table", "desk", "bed", "frame", "sofa", "chair", "bench", "cabinet",
+  "wardrobe", "bookshelf", "stand", "plinth", "base", "lower shelf", "shelf",
+]);
+
+function isFurnitureContext(p: Laid, ctx?: PartContext): boolean {
+  if (ctx?.kind === "furniture") return true;
+  const parent = p.spec.put?.parent ?? "";
+  return FURNITURE_PARENTS.has(parent);
+}
+
+function isCreatureContext(p: Laid, ctx?: PartContext): boolean {
+  if (ctx?.kind === "creature" || ctx?.kind === "character" || ctx?.kind === "enemy") return true;
+  const name = baseName(p.spec.name);
+  return hasAny(name, ["front leg", "hind leg", "limb", "lower limb", "upper limb"]);
+}
+
 function hasAny(name: string, words: string[]): boolean {
   const padded = ` ${name} `;
   return words.some((w) => name === w || padded.includes(` ${w} `) || name.endsWith(` ${w}`));
@@ -149,8 +174,7 @@ function buildWheel(size: [number, number, number], name: string, slot: string, 
     g.add(spoke);
   }
 
-  normalizeToSize(g, size);
-  return g;
+  return normalizeToSize(g, size);
 }
 
 function buildBarrel(size: [number, number, number], slot: string, bank: MaterialBank): THREE.Object3D {
@@ -178,8 +202,7 @@ function buildBarrel(size: [number, number, number], slot: string, bank: Materia
     g.add(hoop);
   }
 
-  normalizeToSize(g, size);
-  return g;
+  return normalizeToSize(g, size);
 }
 
 function buildBottle(size: [number, number, number], slot: string, bank: MaterialBank): THREE.Object3D {
@@ -200,8 +223,7 @@ function buildBottle(size: [number, number, number], slot: string, bank: Materia
   ];
   const mesh = new THREE.Mesh(new THREE.LatheGeometry(pts, 28), mainMat);
   g.add(mesh);
-  normalizeToSize(g, size);
-  return g;
+  return normalizeToSize(g, size);
 }
 
 function buildCup(size: [number, number, number], slot: string, bank: MaterialBank): THREE.Object3D {
@@ -216,8 +238,7 @@ function buildCup(size: [number, number, number], slot: string, bank: MaterialBa
     new THREE.Vector2(0, -0.4),
   ];
   g.add(new THREE.Mesh(new THREE.LatheGeometry(pts, 28), bank.get(slot)));
-  normalizeToSize(g, size);
-  return g;
+  return normalizeToSize(g, size);
 }
 
 function buildFramedPanel(
@@ -270,8 +291,7 @@ function buildFramedPanel(
     g.add(makeBox(0.08, 0.1, 0.96, 0.5 - borderU * 1.35, -0.05, 0, bank.sub(slot, "metal")));
   }
 
-  normalizeToSize(g, size);
-  return g;
+  return normalizeToSize(g, size);
 }
 
 function buildSpeaker(size: [number, number, number], slot: string, bank: MaterialBank): THREE.Object3D {
@@ -305,8 +325,7 @@ function buildSpeaker(size: [number, number, number], slot: string, bank: Materi
   dustCap.position.y = -0.14;
   g.add(dustCap);
 
-  normalizeToSize(g, size);
-  return g;
+  return normalizeToSize(g, size);
 }
 
 function buildBlade(size: [number, number, number], slot: string, bank: MaterialBank): THREE.Object3D {
@@ -347,8 +366,7 @@ function buildKnob(size: [number, number, number], slot: string, bank: MaterialB
   marker.position.set(0, 0.48, 0.16);
   g.add(marker);
 
-  normalizeToSize(g, size);
-  return g;
+  return normalizeToSize(g, size);
 }
 
 function buildRockOrGem(size: [number, number, number], isGem: boolean, slot: string, bank: MaterialBank): THREE.Object3D {
@@ -390,14 +408,327 @@ function buildFlame(size: [number, number, number], slot: string, bank: Material
   core.scale.set(0.55, 0.6, 0.55);
   core.position.y = -0.1;
   g.add(core);
-  normalizeToSize(g, size);
-  return g;
+  return normalizeToSize(g, size);
+}
+
+function buildHeadboard(size: [number, number, number], slot: string, bank: MaterialBank): THREE.Object3D {
+  const g = new THREE.Group();
+  const [thin, mid, long] = axesSorted(size);
+  const mainMat = bank.get(slot);
+  const insetMat = bank.sub(slot, "dark");
+
+  const makeBox = (uSize: number, vSize: number, dSize: number, uPos: number, vPos: number, dPos: number, mat: THREE.Material) => {
+    const dim: [number, number, number] = [0, 0, 0];
+    dim[thin] = dSize;
+    dim[mid] = uSize;
+    dim[long] = vSize;
+    const pos: [number, number, number] = [0, 0, 0];
+    pos[thin] = dPos;
+    pos[mid] = uPos;
+    pos[long] = vPos;
+    const m = new THREE.Mesh(new RoundedBoxGeometry(dim[0], dim[1], dim[2], 2, Math.min(dim[0], dim[1], dim[2]) * 0.12), mat);
+    m.position.set(pos[0], pos[1], pos[2]);
+    return m;
+  };
+
+  // Left & right vertical posts + finials.
+  const postW = 0.1;
+  g.add(makeBox(postW, 0.92, 1.0, -0.5 + postW / 2, -0.04, 0, mainMat));
+  g.add(makeBox(postW, 0.92, 1.0, 0.5 - postW / 2, -0.04, 0, mainMat));
+  for (const sx of [-1, 1]) {
+    const fin = new THREE.Mesh(new THREE.SphereGeometry(postW * 0.52, 14, 10), mainMat);
+    const fPos: [number, number, number] = [0, 0, 0];
+    fPos[mid] = sx * (0.5 - postW / 2);
+    fPos[long] = 0.45;
+    fin.position.set(fPos[0], fPos[1], fPos[2]);
+    g.add(fin);
+  }
+
+  // Top crown rail & bottom rail.
+  g.add(makeBox(1 - postW * 1.4, 0.14, 0.92, 0, 0.34, 0, mainMat));
+  g.add(makeBox(1 - postW * 1.4, 0.1, 0.85, 0, -0.35, 0, mainMat));
+
+  // Recessed back panel + 5 vertical slats.
+  g.add(makeBox(1 - postW * 1.8, 0.62, 0.38, 0, 0, 0, insetMat));
+  for (let i = -2; i <= 2; i++) {
+    g.add(makeBox(0.06, 0.6, 0.65, i * 0.15, 0, 0, mainMat));
+  }
+
+  return normalizeToSize(g, size);
+}
+
+function buildFurnitureLeg(size: [number, number, number], slot: string, bank: MaterialBank): THREE.Object3D {
+  const g = new THREE.Group();
+  const mainMat = bank.get(slot);
+  const footMat = bank.sub(slot, "metal");
+
+  // Turned/tapered wood or metal leg along Y.
+  const shaft = new THREE.Mesh(
+    new THREE.LatheGeometry([
+      new THREE.Vector2(0.01, -0.36),
+      new THREE.Vector2(0.28, -0.36),
+      new THREE.Vector2(0.32, -0.05),
+      new THREE.Vector2(0.46, 0.22),
+      new THREE.Vector2(0.38, 0.28),
+      new THREE.Vector2(0.48, 0.34),
+      new THREE.Vector2(0.48, 0.5),
+      new THREE.Vector2(0, 0.5),
+    ], 24),
+    mainMat,
+  );
+  g.add(shaft);
+
+  // Tapered metallic/dark ferrule foot at the bottom.
+  const ferrule = new THREE.Mesh(
+    new THREE.LatheGeometry([
+      new THREE.Vector2(0, -0.5),
+      new THREE.Vector2(0.26, -0.5),
+      new THREE.Vector2(0.3, -0.36),
+      new THREE.Vector2(0, -0.36),
+    ], 20),
+    footMat,
+  );
+  g.add(ferrule);
+
+  return normalizeToSize(g, size);
+}
+
+function buildCreatureLeg(size: [number, number, number], slot: string, bank: MaterialBank): THREE.Object3D {
+  const g = new THREE.Group();
+  const mainMat = bank.get(slot);
+  const padMat = bank.sub(slot, "dark");
+
+  // Upper thigh, knee bulge, tapered calf.
+  const limb = new THREE.Mesh(
+    new THREE.LatheGeometry([
+      new THREE.Vector2(0, -0.38),
+      new THREE.Vector2(0.28, -0.38),
+      new THREE.Vector2(0.25, -0.1),
+      new THREE.Vector2(0.36, 0.06),
+      new THREE.Vector2(0.48, 0.34),
+      new THREE.Vector2(0.42, 0.5),
+      new THREE.Vector2(0, 0.5),
+    ], 20),
+    mainMat,
+  );
+  g.add(limb);
+
+  // Subtle sculpted paw/foot pad at the base.
+  const paw = new THREE.Mesh(new RoundedBoxGeometry(0.76, 0.16, 0.92, 2, 0.06), padMat);
+  paw.position.set(0, -0.42, 0.06);
+  g.add(paw);
+
+  return normalizeToSize(g, size);
+}
+
+function buildFoot(size: [number, number, number], creature: boolean, slot: string, bank: MaterialBank): THREE.Object3D {
+  if (!creature) {
+    const minSide = Math.min(size[0], size[1], size[2]);
+    return new THREE.Mesh(new RoundedBoxGeometry(size[0], size[1], size[2], 2, Math.min(minSide * 0.14, 0.05)), bank.get(slot));
+  }
+  const g = new THREE.Group();
+  const mainMat = bank.get(slot);
+  const soleMat = bank.sub(slot, "dark");
+  const upper = new THREE.Mesh(new RoundedBoxGeometry(0.92, 0.78, 0.96, 2, 0.18), mainMat);
+  upper.position.y = 0.11;
+  g.add(upper);
+  const sole = new THREE.Mesh(new RoundedBoxGeometry(0.98, 0.24, 1.0, 2, 0.06), soleMat);
+  sole.position.y = -0.38;
+  g.add(sole);
+  return normalizeToSize(g, size);
+}
+
+function buildPaperTray(size: [number, number, number], slot: string, bank: MaterialBank): THREE.Object3D {
+  const g = new THREE.Group();
+  const trayMat = bank.get(slot);
+  const bedMat = bank.sub(slot, "dark");
+  const paperMat = bank.sub(slot, "paper");
+
+  // Outer tray base & side walls.
+  const base = new THREE.Mesh(new RoundedBoxGeometry(1, 0.35, 1, 2, 0.06), trayMat);
+  base.position.y = -0.325;
+  g.add(base);
+
+  const wallL = new THREE.Mesh(BoxGeometryWithBevel(0.08, 0.65, 1), trayMat);
+  wallL.position.set(-0.46, 0, 0);
+  const wallR = wallL.clone();
+  wallR.position.x = 0.46;
+  const wallB = new THREE.Mesh(BoxGeometryWithBevel(0.84, 0.65, 0.08), trayMat);
+  wallB.position.set(0, 0, -0.46);
+  g.add(wallL, wallR, wallB);
+
+  // Recessed tray bed + paper stack.
+  const bed = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.12, 0.84), bedMat);
+  bed.position.set(0, -0.1, 0.04);
+  g.add(bed);
+
+  const stack = new THREE.Mesh(new RoundedBoxGeometry(0.76, 0.34, 0.78, 2, 0.02), paperMat);
+  stack.position.set(0, 0.16, 0.06);
+  g.add(stack);
+
+  return normalizeToSize(g, size);
+}
+
+function BoxGeometryWithBevel(w: number, h: number, d: number): THREE.BufferGeometry {
+  const m = Math.min(w, h, d);
+  return new RoundedBoxGeometry(w, h, d, 2, Math.min(m * 0.12, 0.03));
+}
+
+function buildScannerLid(size: [number, number, number], slot: string, bank: MaterialBank): THREE.Object3D {
+  const g = new THREE.Group();
+  const mainMat = bank.get(slot);
+  const accentMat = bank.sub(slot, "dark");
+
+  const slab = new THREE.Mesh(new RoundedBoxGeometry(1, 0.78, 1, 2, 0.08), mainMat);
+  slab.position.y = 0.11;
+  g.add(slab);
+
+  // Recessed grip lip & top trim strip.
+  const grip = new THREE.Mesh(new RoundedBoxGeometry(0.42, 0.24, 0.14, 2, 0.03), accentMat);
+  grip.position.set(0, -0.32, 0.41);
+  g.add(grip);
+
+  const strip = new THREE.Mesh(new RoundedBoxGeometry(0.86, 0.1, 0.08, 2, 0.02), accentMat);
+  strip.position.set(0, 0.46, -0.34);
+  g.add(strip);
+
+  return normalizeToSize(g, size);
+}
+
+function buildKeypad(size: [number, number, number], slot: string, bank: MaterialBank): THREE.Object3D {
+  const g = new THREE.Group();
+  const [thin, mid, long] = axesSorted(size);
+  const baseMat = bank.get(slot);
+  const keyMat = bank.sub(slot, "metal");
+
+  const baseDim: [number, number, number] = [0, 0, 0];
+  baseDim[thin] = 0.65;
+  baseDim[mid] = 1;
+  baseDim[long] = 1;
+  const base = new THREE.Mesh(BoxGeometryWithBevel(baseDim[0], baseDim[1], baseDim[2]), baseMat);
+  g.add(base);
+
+  for (let r = 0; r < 4; r++) {
+    for (let c = 0; c < 3; c++) {
+      const kDim: [number, number, number] = [0, 0, 0];
+      kDim[thin] = 0.35;
+      kDim[mid] = 0.2;
+      kDim[long] = 0.15;
+      const kPos: [number, number, number] = [0, 0, 0];
+      kPos[thin] = 0.32;
+      kPos[mid] = (c - 1) * 0.28;
+      kPos[long] = (r - 1.5) * 0.21;
+      const key = new THREE.Mesh(BoxGeometryWithBevel(kDim[0], kDim[1], kDim[2]), keyMat);
+      key.position.set(kPos[0], kPos[1], kPos[2]);
+      g.add(key);
+    }
+  }
+
+  return normalizeToSize(g, size);
+}
+
+function buildControlPanel(size: [number, number, number], slot: string, bank: MaterialBank): THREE.Object3D {
+  const g = new THREE.Group();
+  const [thin, mid, long] = axesSorted(size);
+  const mainMat = bank.get(slot);
+  const screenMat = bank.sub(slot, "dark");
+  const btnMat = bank.sub(slot, "glow");
+
+  const housingDim: [number, number, number] = [0, 0, 0];
+  housingDim[thin] = 0.78;
+  housingDim[mid] = 1;
+  housingDim[long] = 1;
+  g.add(new THREE.Mesh(BoxGeometryWithBevel(housingDim[0], housingDim[1], housingDim[2]), mainMat));
+
+  const scrDim: [number, number, number] = [0, 0, 0];
+  scrDim[thin] = 0.22;
+  scrDim[mid] = 0.56;
+  scrDim[long] = 0.44;
+  const scrPos: [number, number, number] = [0, 0, 0];
+  scrPos[thin] = 0.36;
+  scrPos[mid] = -0.14;
+  scrPos[long] = 0;
+  const scr = new THREE.Mesh(BoxGeometryWithBevel(scrDim[0], scrDim[1], scrDim[2]), screenMat);
+  scr.position.set(scrPos[0], scrPos[1], scrPos[2]);
+  g.add(scr);
+
+  for (let i = -1; i <= 1; i++) {
+    const bDim: [number, number, number] = [0, 0, 0];
+    bDim[thin] = 0.22;
+    bDim[mid] = 0.14;
+    bDim[long] = 0.14;
+    const bPos: [number, number, number] = [0, 0, 0];
+    bPos[thin] = 0.36;
+    bPos[mid] = 0.3;
+    bPos[long] = i * 0.24;
+    const btn = new THREE.Mesh(BoxGeometryWithBevel(bDim[0], bDim[1], bDim[2]), i === 1 ? btnMat : bank.sub(slot, "metal"));
+    btn.position.set(bPos[0], bPos[1], bPos[2]);
+    g.add(btn);
+  }
+
+  return normalizeToSize(g, size);
+}
+
+function buildExhaust(size: [number, number, number], slot: string, bank: MaterialBank): THREE.Object3D {
+  const g = new THREE.Group();
+  const pipeMat = bank.get(slot);
+  const boreMat = bank.sub(slot, "dark");
+  const collarMat = bank.sub(slot, "metal");
+
+  const pipe = new THREE.Mesh(
+    new THREE.LatheGeometry([
+      new THREE.Vector2(0.32, -0.5),
+      new THREE.Vector2(0.42, -0.5),
+      new THREE.Vector2(0.42, 0.35),
+      new THREE.Vector2(0.5, 0.46),
+      new THREE.Vector2(0.44, 0.5),
+      new THREE.Vector2(0.34, 0.46),
+      new THREE.Vector2(0.34, 0.25),
+      new THREE.Vector2(0, 0.25),
+    ], 24),
+    pipeMat,
+  );
+  g.add(pipe);
+
+  const bore = new THREE.Mesh(new THREE.CylinderGeometry(0.33, 0.33, 0.22, 20), boreMat);
+  bore.position.y = 0.36;
+  g.add(bore);
+
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.12, 24), collarMat);
+  collar.position.y = -0.22;
+  g.add(collar);
+
+  return normalizeToSize(g, size);
+}
+
+function buildAntenna(size: [number, number, number], slot: string, bank: MaterialBank): THREE.Object3D {
+  const g = new THREE.Group();
+  const mat = bank.get(slot);
+  const tipMat = bank.sub(slot, "metal");
+
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.16, 18), bank.sub(slot, "dark"));
+  base.position.y = -0.42;
+  g.add(base);
+
+  const lower = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.36, 0.42, 16), mat);
+  lower.position.y = -0.14;
+  g.add(lower);
+
+  const upper = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.22, 0.42, 14), tipMat);
+  upper.position.y = 0.25;
+  g.add(upper);
+
+  const tip = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 10), tipMat);
+  tip.position.y = 0.45;
+  g.add(tip);
+
+  return normalizeToSize(g, size);
 }
 
 /**
  * Build a detailed Three.js Object3D for a v4 part, strictly contained within `p.size`.
  */
-export function buildPartObject(p: Laid, bank: MaterialBank): THREE.Object3D {
+export function buildPartObject(p: Laid, bank: MaterialBank, ctx?: PartContext): THREE.Object3D {
   const name = baseName(p.spec.name);
   const key = p.key ?? name;
   const slot = p.spec.slot;
@@ -421,12 +752,48 @@ export function buildPartObject(p: Laid, bank: MaterialBank): THREE.Object3D {
       if (hasAny(name, ["woofer", "tweeter", "speaker"]) || hasAny(key, ["woofer", "tweeter"])) {
         return buildSpeaker(p.size, slot, bank);
       }
-      if (hasAny(name, ["knob", "dial", "button", "switch"]) || hasAny(key, ["knob", "dial", "button", "switch"])) {
+      if (hasAny(name, ["knob", "dial", "button", "switch", "shutter button"]) || hasAny(key, ["knob", "dial", "button", "switch"])) {
         return buildKnob(p.size, slot, bank);
+      }
+      if (hasAny(name, ["exhaust", "smokestack", "chimney"]) || hasAny(key, ["exhaust"])) {
+        return buildExhaust(p.size, slot, bank);
+      }
+      if (hasAny(name, ["antenna"]) || hasAny(key, ["antenna"])) {
+        return buildAntenna(p.size, slot, bank);
+      }
+      if (hasAny(name, ["leg", "front leg"])) {
+        if (isCreatureContext(p, ctx)) return buildCreatureLeg(p.size, slot, bank);
+        if (isFurnitureContext(p, ctx)) return buildFurnitureLeg(p.size, slot, bank);
       }
     }
 
+    if (gType === "Capsule" && hasAny(name, ["hind leg", "leg", "front leg"])) {
+      return buildCreatureLeg(p.size, slot, bank);
+    }
+
     if (gType === "Box") {
+      if (hasAny(name, ["headboard"])) {
+        return buildHeadboard(p.size, slot, bank);
+      }
+      if (hasAny(name, ["paper tray", "tray"])) {
+        return buildPaperTray(p.size, slot, bank);
+      }
+      if (hasAny(name, ["scanner lid", "lid"])) {
+        return buildScannerLid(p.size, slot, bank);
+      }
+      if (hasAny(name, ["keypad"])) {
+        return buildKeypad(p.size, slot, bank);
+      }
+      if (hasAny(name, ["control panel"])) {
+        return buildControlPanel(p.size, slot, bank);
+      }
+      if (hasAny(name, ["leg", "limb", "lower limb", "upper limb"])) {
+        if (isCreatureContext(p, ctx)) return buildCreatureLeg(p.size, slot, bank);
+        if (isFurnitureContext(p, ctx)) return buildFurnitureLeg(p.size, slot, bank);
+      }
+      if (hasAny(name, ["foot"])) {
+        return buildFoot(p.size, isCreatureContext(p, ctx), slot, bank);
+      }
       if (hasAny(name, ["window", "windshield"])) {
         return buildFramedPanel(p.size, "window", slot, bank);
       }
@@ -436,7 +803,7 @@ export function buildPartObject(p: Laid, bank: MaterialBank): THREE.Object3D {
       if (hasAny(name, ["door", "coin door"])) {
         return buildFramedPanel(p.size, "door", slot, bank);
       }
-      if (hasAny(name, ["control panel", "back panel", "panel"])) {
+      if (hasAny(name, ["back panel", "panel"])) {
         return buildFramedPanel(p.size, "panel", slot, bank);
       }
       if (hasAny(name, ["blade", "wing", "tail fin", "tailplane", "rotor blade", "propeller", "fin"])) {
