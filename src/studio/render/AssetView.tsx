@@ -21,37 +21,10 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RoundedBoxGeometry } from "three/examples/jsm/geometries/RoundedBoxGeometry.js";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import { libraryOf } from "../grammar.ts";
-import { type Geo, type Laid, type Library, type PartSpec, ORDINALS, applyStep, layout, lookText, newPart } from "./asset4.ts";
+import { type Laid, type Library, type PartSpec, ORDINALS, applyStep, layout, lookText, newPart } from "./asset4.ts";
+import { LIGHTS, createMaterialBank } from "./materials.ts";
+import { buildPartObject } from "./partDetail.ts";
 import { type Line, type RenderProps, cap, first, lines } from "./util.ts";
-
-// Keep in sync with yumon-pet scripts/gherkin/asset_3d_ir.mjs (COLORS, FINISHES).
-const COLORS: Record<string, string> = {
-  white: "#f2f2ee", ivory: "#efe8d6", cream: "#e8dcb8", sand: "#d8c39a", peach: "#f0c0a0",
-  tan: "#c09a6b", oak: "#b07a45", walnut: "#6b4428", brown: "#7a4a2a", rust: "#9a4a26",
-  charcoal: "#2b2b2e", black: "#141416", slate: "#4a5563", grey: "#8a8d93", silver: "#c4c8cc",
-  gold: "#d4a72c", brass: "#b89545", copper: "#c0703a", crimson: "#a8202f", red: "#d63a2f",
-  orange: "#e8772e", amber: "#f0a020", yellow: "#f2d03b", lime: "#9ccf3a", green: "#3f9a4a",
-  sage: "#8fa98a", olive: "#6b7a3a", forest: "#2f5a36", teal: "#2a8c8c", cyan: "#3cc8e0",
-  sky: "#7db8e8", cobalt: "#2f5fd0", navy: "#1f2d5a", purple: "#7a3fb0", violet: "#a07ae0",
-  pink: "#ec8fb8", rose: "#d0607a",
-};
-const FINISHES: Record<string, { roughness: number; metalness: number; transmission?: number; emissive?: number }> = {
-  matte: { roughness: 0.9, metalness: 0 },
-  satin: { roughness: 0.55, metalness: 0 },
-  glossy: { roughness: 0.2, metalness: 0 },
-  metallic: { roughness: 0.4, metalness: 0.9 },
-  polished: { roughness: 0.12, metalness: 1 },
-  glassy: { roughness: 0.1, metalness: 0, transmission: 0.7 },
-  glowing: { roughness: 0.5, metalness: 0, emissive: 1.5 },
-  wooden: { roughness: 0.7, metalness: 0 },
-  stone: { roughness: 0.95, metalness: 0 },
-};
-const LIGHTS: Record<string, [number, number, number, string, number][]> = {
-  "three-point studio": [[3, 4, 3, "#ffffff", 2], [-3, 2, 2, "#c8d4ff", 0.8], [0, 3, -3, "#ffffff", 1]],
-  "soft daylight": [[2, 5, 2, "#fff6e8", 1.6], [-2, 3, 2, "#e8f0ff", 0.8]],
-  "warm rim": [[-3, 3, -2, "#ffb066", 2], [3, 1.5, 2, "#ffd9a8", 1]],
-  "cool night": [[2, 4, 2, "#9fb8ff", 1.2], [-3, 2, -2, "#5a6cff", 0.8]],
-};
 
 type V3 = [number, number, number];
 export interface Part {
@@ -249,83 +222,17 @@ export function specsOf(ls: Line[]): { specs: PartSpec[]; scenarios: number[] } 
   return { specs, scenarios };
 }
 
-const TAU = Math.PI * 2;
-/** A library object's geometry, centered and scaled to fill `size` (its own axes). */
-function geometry4(geo: Geo, size: [number, number, number]): THREE.BufferGeometry {
-  const p = geo.p ?? {};
-  let g: THREE.BufferGeometry;
-  switch (geo.g) {
-    case "Sphere":
-      g = new THREE.SphereGeometry(1, p.widthSegments ?? 32, p.heightSegments ?? 16, p.phiStart ?? 0, p.phiLength ?? TAU, p.thetaStart ?? 0, p.thetaLength ?? Math.PI);
-      break;
-    case "Cylinder":
-      g = new THREE.CylinderGeometry(p.radiusTop ?? 1, p.radiusBottom ?? 1, 1, p.radialSegments ?? 32, 1, false, 0, p.thetaLength ?? TAU);
-      break;
-    case "Cone":
-      g = new THREE.ConeGeometry(1, 1, p.radialSegments ?? 32, 1, false, 0, p.thetaLength ?? TAU);
-      break;
-    case "Capsule":
-      g = new THREE.CapsuleGeometry(p.radius ?? 1, p.length ?? 1, 6, 16);
-      break;
-    case "Torus":
-      g = new THREE.TorusGeometry(p.radius ?? 1, p.tube ?? 0.4, p.radialSegments ?? 12, p.tubularSegments ?? 48, p.arc ?? TAU);
-      break;
-    case "Icosahedron":
-      g = new THREE.IcosahedronGeometry(1, p.detail ?? 0);
-      break;
-    case "Dodecahedron":
-      g = new THREE.DodecahedronGeometry(1, p.detail ?? 0);
-      break;
-    case "Octahedron":
-      g = new THREE.OctahedronGeometry(1, p.detail ?? 0);
-      break;
-    case "Tetrahedron":
-      g = new THREE.TetrahedronGeometry(1, p.detail ?? 0);
-      break;
-    default:
-      g = new THREE.BoxGeometry(1, 1, 1);
-  }
-  g.computeBoundingBox();
-  const b = g.boundingBox!;
-  const c = b.getCenter(new THREE.Vector3()), e = b.getSize(new THREE.Vector3());
-  return g.translate(-c.x, -c.y, -c.z).scale(size[0] / Math.max(e.x, 1e-6), size[1] / Math.max(e.y, 1e-6), size[2] / Math.max(e.z, 1e-6));
-}
-
-interface Built4 extends Built {
-  laid: Laid[];
-  scenarios: number[];
-  /** The layout's world box (asset4.ts halfBox rule). */
-  bounds: [number[], number[]];
-}
-
 function build4(specs: PartSpec[], scenarios: number[], mats: ReturnType<typeof materialsOf>, lib: Library): Built4 {
   const root = new THREE.Group();
   const { parts: laid, bounds } = layout(specs, lib);
-  const cache = new Map<string, THREE.MeshPhysicalMaterial>();
-  const material = (slot: string) => {
-    const m = mats[slot] ?? mats.primary ?? Object.values(mats)[0];
-    const key = m ? `${m.finish} ${m.color}` : "default";
-    let mat = cache.get(key);
-    if (!mat) {
-      const f = FINISHES[m?.finish ?? ""] ?? FINISHES.satin;
-      const color = new THREE.Color(COLORS[m?.color ?? ""] ?? "#b8b2a6");
-      // Double sided: library objects include open arcs (half cylinders, domes, arches).
-      mat = new THREE.MeshPhysicalMaterial({ color, roughness: f.roughness, metalness: f.metalness, transmission: f.transmission ?? 0, thickness: f.transmission ? 0.3 : 0, side: THREE.DoubleSide });
-      if (f.emissive) {
-        mat.emissive = color;
-        mat.emissiveIntensity = f.emissive;
-      }
-      cache.set(key, mat);
-    }
-    return mat;
-  };
+  const bank = createMaterialBank(mats, true);
   for (const p of laid) {
-    const mesh = new THREE.Mesh(geometry4(p.geo, p.size), material(p.spec.slot));
+    const obj = buildPartObject(p, bank);
     const m = p.m;
-    mesh.quaternion.setFromRotationMatrix(new THREE.Matrix4().set(m[0], m[1], m[2], 0, m[3], m[4], m[5], 0, m[6], m[7], m[8], 0, 0, 0, 0, 1));
-    mesh.position.set(...p.at);
+    obj.quaternion.setFromRotationMatrix(new THREE.Matrix4().set(m[0], m[1], m[2], 0, m[3], m[4], m[5], 0, m[6], m[7], m[8], 0, 0, 0, 0, 1));
+    obj.position.set(...p.at);
     // Copies as asset4.ts copiesOf: linear, then radial about the vertical axis, then mirrors.
-    let copies: THREE.Object3D[] = [mesh];
+    let copies: THREE.Object3D[] = [obj];
     const lin = p.spec.linear;
     if (lin) {
       const step = lin.sign * lin.spacing * 2 * p.half[lin.axis];
@@ -358,7 +265,7 @@ function build4(specs: PartSpec[], scenarios: number[], mats: ReturnType<typeof 
     group.add(...copies);
     root.add(group);
   }
-  return { group: root, outside: new Set(), orphans: new Set(laid.filter((p) => p.orphan).map((p) => p.spec.name)), frame: null, laid, scenarios, bounds };
+  return { group: root, outside: new Set(), orphans: new Set(laid.filter((p) => p.orphan).map((p) => p.spec.name)), frame: null, disposeMaterials: bank.dispose, laid, scenarios, bounds };
 }
 
 /** How a v4 part reads in the list: its look, where its shape came from, and where it sits. */
@@ -378,30 +285,25 @@ interface Built {
   orphans: Set<string>;
   /** The Background's box as drawn, or null when it has none. */
   frame: THREE.Box3 | null;
+  disposeMaterials: () => void;
 }
+
+interface Built4 extends Built {
+  laid: Laid[];
+  scenarios: number[];
+  /** The layout's world box (asset4.ts halfBox rule). */
+  bounds: [number[], number[]];
+}
+
+const TAU = Math.PI * 2;
 
 function build(parts: Part[], mats: ReturnType<typeof materialsOf>, box: { w: number; h: number; d: number } | null): Built {
   const root = new THREE.Group();
   const placed = new Map<string, { at: V3; half: V3 }>();
   const outside = new Set<string>();
   const orphans = new Set<string>();
-  const cache = new Map<string, THREE.MeshPhysicalMaterial>();
-  const material = (slot: string) => {
-    const m = mats[slot] ?? mats.primary ?? Object.values(mats)[0];
-    const key = m ? `${m.finish} ${m.color}` : "default";
-    let mat = cache.get(key);
-    if (!mat) {
-      const f = FINISHES[m?.finish ?? ""] ?? FINISHES.satin;
-      const color = new THREE.Color(COLORS[m?.color ?? ""] ?? "#b8b2a6");
-      mat = new THREE.MeshPhysicalMaterial({ color, roughness: f.roughness, metalness: f.metalness, transmission: f.transmission ?? 0, thickness: f.transmission ? 0.3 : 0 });
-      if (f.emissive) {
-        mat.emissive = color;
-        mat.emissiveIntensity = f.emissive;
-      }
-      cache.set(key, mat);
-    }
-    return mat;
-  };
+  const bank = createMaterialBank(mats, false);
+  const material = (slot: string) => bank.get(slot);
   for (const p of parts) {
     const q = quat(p.turns);
     const h = half(p, q);
@@ -471,7 +373,7 @@ function build(parts: Part[], mats: ReturnType<typeof materialsOf>, box: { w: nu
       if (b.min.x < frame.min.x - tol || b.max.x > frame.max.x + tol || b.min.z < frame.min.z - tol || b.max.z > frame.max.z + tol || b.min.y < -tol || b.max.y > frame.max.y + tol) outside.add(g.name);
     }
   }
-  return { group: root, outside, orphans, frame };
+  return { group: root, outside, orphans, frame, disposeMaterials: bank.dispose };
 }
 
 /** What the view would build from a spec, for tests: parts, and the ones it would flag. */
@@ -484,6 +386,7 @@ export function assetReport(spec: RenderProps["spec"]) {
     b.group.traverse((o) => {
       if (o instanceof THREE.Mesh) o.geometry.dispose();
     });
+    b.disposeMaterials();
     return {
       parts: specs.map((p) => p.name),
       unmatched: ls.filter((l) => !l.m).map((l) => l.step.text),
@@ -503,6 +406,7 @@ export function assetReport(spec: RenderProps["spec"]) {
   b.group.traverse((o) => {
     if (o instanceof THREE.Mesh) o.geometry.dispose();
   });
+  b.disposeMaterials();
   return {
     parts: parts.map((p) => p.name),
     unmatched: ls.filter((l) => !l.m).map((l) => l.step.text),
@@ -555,14 +459,22 @@ export function AssetView({ spec, onPoint, still }: RenderProps) {
     renderer.setPixelRatio(Math.min(2, devicePixelRatio));
     renderer.setSize(width, height);
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     el.appendChild(renderer.domElement);
     const scene = new THREE.Scene();
     const pmrem = new THREE.PMREMGenerator(renderer);
     const env = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environment = env;
-    scene.environmentIntensity = 0.35;
+    scene.environmentIntensity = 0.6;
 
     const model = built.group.clone();
+    model.traverse((o) => {
+      if (o instanceof THREE.Mesh) {
+        o.castShadow = true;
+        o.receiveShadow = true;
+      }
+    });
     scene.add(model);
     const fit = new THREE.Box3().setFromObject(model);
     if (built.frame) fit.union(built.frame);
@@ -577,12 +489,35 @@ export function AssetView({ spec, onPoint, still }: RenderProps) {
     controls.autoRotateSpeed = 1.4;
     controls.enableDamping = true;
 
-    scene.add(new THREE.HemisphereLight("#ffffff", "#333344", 0.6));
-    for (const [x, y, z, c, i] of LIGHTS[light] ?? LIGHTS["three-point studio"]) {
+    scene.add(new THREE.HemisphereLight("#ffffff", "#333344", 0.55));
+    (LIGHTS[light] ?? LIGHTS["three-point studio"]).forEach(([x, y, z, c, i], idx) => {
       const dl = new THREE.DirectionalLight(c, i);
       dl.position.set(center.x + x * span, center.y + y * span, center.z + z * span);
+      if (idx === 0) {
+        dl.castShadow = true;
+        dl.shadow.mapSize.set(1024, 1024);
+        dl.shadow.bias = -0.0005;
+        dl.shadow.normalBias = 0.02;
+        const r = span * 0.85;
+        dl.shadow.camera.left = -r;
+        dl.shadow.camera.right = r;
+        dl.shadow.camera.top = r;
+        dl.shadow.camera.bottom = -r;
+        dl.shadow.camera.near = span * 0.1;
+        dl.shadow.camera.far = span * 10;
+        dl.target.position.copy(center);
+        scene.add(dl.target);
+      }
       scene.add(dl);
-    }
+    });
+    const shadowFloor = new THREE.Mesh(
+      new THREE.PlaneGeometry(span * 3, span * 3),
+      new THREE.ShadowMaterial({ opacity: 0.28 }),
+    );
+    shadowFloor.rotation.x = -Math.PI / 2;
+    shadowFloor.position.set(center.x, fit.min.y - 0.001, center.z);
+    shadowFloor.receiveShadow = true;
+    scene.add(shadowFloor);
     const grid = new THREE.GridHelper(span * 2, 12, "#555", "#333");
     (grid.material as THREE.Material).opacity = 0.35;
     (grid.material as THREE.Material).transparent = true;
@@ -600,6 +535,8 @@ export function AssetView({ spec, onPoint, still }: RenderProps) {
       pmrem.dispose();
       env.dispose();
       grid.geometry.dispose();
+      shadowFloor.geometry.dispose();
+      (shadowFloor.material as THREE.Material).dispose();
       scene.traverse((o) => {
         if (o instanceof THREE.LineSegments && o !== grid) o.geometry.dispose();
       });
@@ -633,9 +570,12 @@ export function AssetView({ spec, onPoint, still }: RenderProps) {
   }, [still, spec.title, built, light, items.length]);
 
   // Meshes are shared with every clone of the group; release them with the build.
-  useEffect(() => () => built.group.traverse((o) => {
-    if (o instanceof THREE.Mesh) o.geometry.dispose();
-  }), [built]);
+  useEffect(() => () => {
+    built.group.traverse((o) => {
+      if (o instanceof THREE.Mesh) o.geometry.dispose();
+    });
+    built.disposeMaterials();
+  }, [built]);
 
   return (
     <div className="asset">
