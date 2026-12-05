@@ -8,6 +8,8 @@ import { guessKit, KIT_STATIONS, kitBriefs } from "./kit.ts";
 import type { Brief } from "./repair.ts";
 import { briefFromTopic, type GridCell, type GridSheetData, KitSheet, runSheet, type KitSheetData, type RunState, type SheetData, StationSheet, type StationSheetData } from "./Sheets.tsx";
 import { STATION, STATIONS, type StationId } from "./stations.ts";
+import { Analytics } from '@vercel/analytics/next';
+
 import "./studio.css";
 
 const STORE = "yumon-studio-v1";
@@ -27,6 +29,15 @@ function load(): SheetData[] {
   } catch {
     return [];
   }
+}
+
+export function StudioProviderApp() {
+  return (
+    <>
+      <StudioApp />
+      <Analytics />
+    </>
+  )
 }
 
 export function StudioApp() {
