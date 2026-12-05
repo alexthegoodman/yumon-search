@@ -8,7 +8,7 @@ import { guessKit, KIT_STATIONS, kitBriefs } from "./kit.ts";
 import type { Brief } from "./repair.ts";
 import { briefFromTopic, type GridCell, type GridSheetData, KitSheet, runSheet, type KitSheetData, type RunState, type SheetData, StationSheet, type StationSheetData } from "./Sheets.tsx";
 import { STATION, STATIONS, type StationId } from "./stations.ts";
-import { Analytics } from '@vercel/analytics/next';
+import { Analytics } from '@vercel/analytics/react';
 
 import "./studio.css";
 
